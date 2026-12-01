@@ -99,6 +99,14 @@ class SampleControllerTests(unittest.TestCase):
         self.assertEqual(c.pathSegments, ["Home", "Documents"])
         self.assertEqual(c.selection, ["Letters"])
 
+    def test_only_changes_hides_unchanged_files_but_keeps_folders(self):
+        c, _ = make(["Documents"])
+        c.timeIndex = index_of(c, TOP - timedelta(hours=2))
+        c.onlyChanges = True
+        self.assertEqual(sorted(names(c)), ["Letters", "Taxes 2025", "budget.ods", "meeting-notes.md"])
+        c.goNow()
+        self.assertIn("reading-list.md", names(c))  # no filtering at Now
+
     def test_sample_restore_is_simulated(self):
         c, _ = make(["Documents"])
         c.timeIndex = index_of(c, TOP - timedelta(hours=2))
@@ -215,6 +223,39 @@ class HomeSourceTests(unittest.TestCase):
             self.assertIn("Saved as", done[0]["detail"])
             with open(os.path.join(self.fx.home, "kept.txt")) as f:
                 self.assertEqual(f.read(), "kept.txt in snapshot 1\n")  # live untouched
+
+    def test_compare_reports_metadata_and_byte_equality(self):
+        self.c.timeIndex = 0
+        got = self._capture(self.c.compareReady)
+        self.c.compare("kept.txt")
+        self.assertEqual(got[0]["verdict"], "Contents differ")
+        self.assertTrue(any(r["label"] == "Size" and r["differs"] for r in got[0]["rows"]))
+        self.c.compare("gone.txt")
+        self.assertEqual(got[1]["verdict"], "Deleted since this snapshot")
+        self.assertFalse(got[1]["currentExists"])
+
+    def test_compare_identical_file(self):
+        same = os.path.join(self.fx.home, "same.txt")
+        snap_same = os.path.join(self.fx.subvol, ".snapshots", "1", "snapshot", self.fx.user, "same.txt")
+        for p in (same, snap_same):
+            with open(p, "w") as f:
+                f.write("identical")
+        self.c.timeIndex = 0
+        got = self._capture(self.c.compareReady)
+        self.c.compare("same.txt")
+        self.assertEqual(got[0]["verdict"], "Identical contents")
+
+    def test_opening_an_old_version_goes_through_a_read_only_copy(self):
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": os.path.join(self.tmp.name, "cache")}), \
+                mock.patch("rewind.controller._open_path") as opened:
+            self.c.timeIndex = 0
+            self.c.openEntry("gone.txt")
+            path = opened.call_args[0][0]
+            self.assertTrue(path.startswith(os.path.join(self.tmp.name, "cache", "rewind", "open")))
+            self.assertIn("gone (", os.path.basename(path))
+            self.c.goNow()
+            self.c.openEntry("kept.txt")
+            self.assertEqual(opened.call_args[0][0], os.path.join(self.fx.home, "kept.txt"))
 
     def test_problems_are_reported_without_breaking_current_files(self):
         class Broken(FakeClient):

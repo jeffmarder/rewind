@@ -16,6 +16,14 @@ QtObject {
 
     readonly property bool dark: luma(pal.window) < 0.5
 
+    // Fixed colours used in mixes. They must be real color values: a string
+    // such as black has no .r/.g/.b, and mix() would produce garbage.
+    readonly property color black: "#000000"
+    readonly property color white: "#ffffff"
+    readonly property color breezeOrange: "#f67400"   // Breeze "neutral"
+    readonly property color breezePurple: "#9b59b6"   // Breeze "visited"
+    readonly property color breezeGreen: "#27ae60"    // Breeze "positive"
+
     // KDE animation speed (0 = animations off); 1 when unknown.
     readonly property real motion: (typeof app !== "undefined" && app) ? app.motionFactor : 1
     function ms(duration) { return Math.round(duration * motion) }
@@ -35,10 +43,10 @@ QtObject {
     readonly property color surfaceSubtle: mix(pal.text, surface, 0.45)
     readonly property color cardBorder: mix(pal.text, surface, dark ? 0.82 : 0.88)
 
-    readonly property color stageTop: dark ? mix(mix(pal.window, "black", 0.30), pal.highlight, 0.12)
+    readonly property color stageTop: dark ? mix(mix(pal.window, black, 0.30), pal.highlight, 0.12)
                                            : mix(pal.window, pal.highlight, 0.14)
-    readonly property color stageBottom: dark ? mix(pal.window, "black", 0.50)
-                                              : mix(pal.window, "white", 0.45)
+    readonly property color stageBottom: dark ? mix(pal.window, black, 0.50)
+                                              : mix(pal.window, white, 0.45)
     function ghost(depth) { return mix(surface, stageTop, 0.18 + 0.2 * depth) }
     function ghostBorder(depth) { return mix(mix(pal.text, surface, dark ? 0.75 : 0.80), stageTop, 0.18 * depth) }
 
@@ -52,8 +60,16 @@ QtObject {
     readonly property color timelineSelected: mix(pal.window, pal.highlight, dark ? 0.26 : 0.17)
 
     // "Deleted since" badge: Breeze neutral orange, tinted to the surface.
-    readonly property color badgeFill: mix(surface, "#f67400", dark ? 0.24 : 0.13)
+    readonly property color badgeFill: mix(surface, breezeOrange, dark ? 0.24 : 0.13)
     readonly property color badgeText: dark ? "#ffb877" : "#8f4300"
+
+    // "Changed since" badge: Breeze's purple, tinted to the surface.
+    readonly property color changedFill: mix(surface, breezePurple, dark ? 0.26 : 0.13)
+    readonly property color changedText: dark ? "#d7b0ec" : "#6c2f8a"
+
+    // Compare sheet verdicts.
+    readonly property color sameFill: mix(surface, breezeGreen, dark ? 0.24 : 0.13)
+    readonly property color sameText: dark ? "#8fe0ad" : "#1d6e3f"
 
     // Inverted toast.
     readonly property color toastFill: dark ? "#eceff1" : "#2a2e33"

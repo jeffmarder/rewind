@@ -37,6 +37,18 @@ ApplicationWindow {
         function onUndoFinished(summary) {
             toast.show(summary.title, summary.detail, false, false)
         }
+        function onMessage(note) {
+            toast.show(note.title, note.detail, false, false)
+        }
+        function onCompareReady(data) {
+            compareSheet.data = data
+            compareSheet.open()
+        }
+    }
+
+    CompareSheet {
+        id: compareSheet
+        onRestoreRequested: win.requestRestore()
     }
 
     ColumnLayout {

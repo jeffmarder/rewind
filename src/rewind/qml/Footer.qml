@@ -36,6 +36,14 @@ Rectangle {
         }
 
         Button {
+            readonly property var entry: app.selectionCount === 1
+                ? app.entries.find(e => e.name === app.selection[0]) : undefined
+            visible: !app.isNow && entry !== undefined && !entry.isDir
+            text: qsTr("Compare…")
+            icon.name: "view-split-left-right"
+            onClicked: app.compare(app.selection[0])
+        }
+        Button {
             visible: !app.isNow
             text: qsTr("Back to Now")
             icon.name: "go-bottom"

@@ -216,3 +216,45 @@ class FsopsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OpenCopyTests(unittest.TestCase):
+    def setUp(self):
+        from rewind import opencopy
+        self.opencopy = opencopy
+        self.tmp = tempfile.TemporaryDirectory()
+        self.snap = os.path.join(self.tmp.name, "snap")
+        self.cache = os.path.join(self.tmp.name, "cache")
+        write(os.path.join(self.snap, "budget.ods"), "old budget", mtime=1_700_000_000)
+        self.fd = os.open(self.snap, os.O_RDONLY | os.O_DIRECTORY)
+
+    def tearDown(self):
+        os.close(self.fd)
+        self.tmp.cleanup()
+
+    def test_copy_is_read_only_and_named_with_its_time(self):
+        path = self.opencopy.make_copy(self.fd, "budget.ods", 374, STAMP, root=self.cache)
+        self.assertEqual(os.path.basename(path), f"budget ({STAMP}).ods")
+        self.assertEqual(read(path), "old budget")
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o444)
+        self.assertEqual(int(os.stat(path).st_mtime), 1_700_000_000)
+
+    def test_copy_is_reused(self):
+        a = self.opencopy.make_copy(self.fd, "budget.ods", 374, STAMP, root=self.cache)
+        ino = os.stat(a).st_ino
+        b = self.opencopy.make_copy(self.fd, "budget.ods", 374, STAMP, root=self.cache)
+        self.assertEqual((a, os.stat(b).st_ino), (b, ino))
+
+    def test_old_copies_expire_by_copy_age_not_file_age(self):
+        import time
+        path = self.opencopy.make_copy(self.fd, "budget.ods", 374, STAMP, root=self.cache)
+        self.opencopy.clean_old(self.cache, now=time.time())  # file is old, copy is new
+        self.assertTrue(os.path.exists(path))
+        self.opencopy.clean_old(self.cache, now=time.time() + 8 * 24 * 3600)
+        self.assertFalse(os.path.exists(path))
+        self.assertEqual(os.listdir(self.cache), [])
+
+    def test_folders_cannot_be_opened_as_copies(self):
+        os.makedirs(os.path.join(self.snap, "Folder"))
+        with self.assertRaises(OSError):
+            self.opencopy.make_copy(self.fd, "Folder", 374, STAMP, root=self.cache)

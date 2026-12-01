@@ -64,6 +64,9 @@ class Controller(QObject):
     restoringChanged = Signal()
     restoreFinished = Signal("QVariantMap")
     undoFinished = Signal("QVariantMap")
+    compareReady = Signal("QVariantMap")
+    message = Signal("QVariantMap")          # a brief notice for the toast
+    onlyChangesChanged = Signal()
 
     def __init__(self, source, loader, *, now: datetime | None = None,
                  parts: list[str] | None = None, select: str | None = None,
@@ -82,6 +85,7 @@ class Controller(QObject):
         self._motion = motion_factor
         self._sample = sample_mode
         self._show_hidden = False
+        self._only_changes = False
         self._problem = ""
         self._problem_detail = ""
         self._generation = 0
@@ -120,6 +124,10 @@ class Controller(QObject):
             self._on_restored(*result) if isinstance(result, tuple) else self._on_restored(None, result)
         elif kind == "undo":
             self._on_undone(result)
+        elif kind == "open":
+            self._on_opened(result)
+        elif kind == "compare":
+            self._on_compared(result)
         elif generation == self._generation:
             self._busy_timer.stop()
             if self._busy:
@@ -218,14 +226,19 @@ class Controller(QObject):
     # ----- folder -----------------------------------------------------------
 
     def _visible_entries(self) -> list[dict]:
-        if self._show_hidden:
-            return self._view["entries"]
-        return [e for e in self._view["entries"] if not e["name"].startswith(".")]
+        entries = self._view["entries"]
+        if not self._show_hidden:
+            entries = [e for e in entries if not e["name"].startswith(".")]
+        if self._only_changes and not self._is_now():
+            # Folders stay: they may contain changes further down.
+            entries = [e for e in entries if e["isDir"] or e["deletedSince"] or e["changedSince"]]
+        return entries
 
     def _state(self) -> str:
         state = self._view["state"]
         if state == "ok" and not self._visible_entries():
-            return "empty"
+            return "nochanges" if self._only_changes and self._view["entries"] \
+                and not self._is_now() else "empty"
         return state
 
     def _item_count(self) -> str:
@@ -274,6 +287,7 @@ class Controller(QObject):
             self._set_parts(self._parts + [name])
         else:
             self.selectOnly(name)
+            self.openFile(name)
 
     @Slot()
     def goUp(self) -> None:  # noqa: N802
@@ -299,6 +313,60 @@ class Controller(QObject):
 
     showHidden = Property(bool, lambda self: self._show_hidden, _set_show_hidden,
                           notify=hiddenChanged)
+
+    def _set_only_changes(self, value: bool) -> None:
+        if value != self._only_changes:
+            self._only_changes = bool(value)
+            self.onlyChangesChanged.emit()
+            self.contentChanged.emit()
+
+    onlyChanges = Property(bool, lambda self: self._only_changes, _set_only_changes,
+                           notify=onlyChangesChanged)
+
+    # ----- opening and comparing ---------------------------------------------
+
+    @Slot(str)
+    def openFile(self, name: str) -> None:  # noqa: N802
+        """Open the version on screen with the user's default application."""
+        self.openVersion(name, "current" if self._is_now() else "old")
+
+    @Slot(str, str)
+    def openVersion(self, name: str, which: str) -> None:  # noqa: N802
+        if which == "current":
+            _open_path(self._source.live_path(self._parts, name))
+            return
+        point, parts, source = self._points[self._index], list(self._parts), self._source
+        if point.number is None:
+            _open_path(source.live_path(parts, name))
+            return
+        stamp = timefmt.short_stamp(point.time)
+        self._loader.submit("open", 0, lambda: source.open_copy(point.number, parts, name, stamp),
+                            replace=False)
+
+    def _on_opened(self, result) -> None:
+        if isinstance(result, Exception):
+            title = "Couldn’t open this version"
+            if isinstance(result, IsADirectoryError):
+                title = "Folders open inside Rewind"
+            self.message.emit({"title": title, "detail": str(result)})
+        else:
+            _open_path(result)
+
+    @Slot(str)
+    def compare(self, name: str) -> None:
+        point, parts, source = self._points[self._index], list(self._parts), self._source
+        if point.number is None:
+            return
+        when, now = self._caption(), self._now
+        self._loader.submit("compare", 0,
+                            lambda: _format_compare(name, when, source.compare(point.number, parts, name), now),
+                            replace=False)
+
+    def _on_compared(self, result) -> None:
+        if isinstance(result, Exception):
+            self.message.emit({"title": "Couldn’t compare", "detail": str(result)})
+        else:
+            self.compareReady.emit(result)
 
     # ----- selection --------------------------------------------------------
 
@@ -450,6 +518,48 @@ def _summarise(outcomes) -> dict:
             notes.append(partial[0].message)
         detail = " · ".join(notes)
     return {"title": title, "detail": detail, "ok": not bad and not partial}
+
+
+def _open_path(path: str) -> None:
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+    QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+
+def _format_compare(name: str, when: str, raw: dict, now: datetime) -> dict:
+    import stat as st_mod
+
+    def side(st):
+        if st is None:
+            return {"exists": False, "size": "", "modified": "", "permissions": "", "kind": ""}
+        modified = datetime.fromtimestamp(st.st_mtime).astimezone()
+        kind = "Folder" if st_mod.S_ISDIR(st.st_mode) else \
+            "Link" if st_mod.S_ISLNK(st.st_mode) else "File"
+        size = "" if kind == "Folder" else f"{_size_text(st.st_size)} ({st.st_size:,} bytes)"
+        return {"exists": True, "size": size, "kind": kind,
+                "modified": timefmt.caption(modified, now),
+                "permissions": st_mod.filemode(st.st_mode)}
+
+    old, cur = side(raw["old"]), side(raw["current"])
+    identical = raw["identical"]
+    if not old["exists"]:
+        verdict = "Not in this snapshot"
+    elif not cur["exists"]:
+        verdict = "Deleted since this snapshot"
+    elif identical is True:
+        verdict = "Identical contents"
+    elif identical is False:
+        verdict = "Contents differ"
+    else:
+        verdict = "Contents not compared"
+    rows = []
+    for key, label in (("size", "Size"), ("modified", "Modified"), ("permissions", "Permissions")):
+        rows.append({"label": label, "old": old[key] or "—", "current": cur[key] or "—",
+                     "differs": old["exists"] and cur["exists"] and old[key] != cur[key]})
+    return {"name": name, "when": when, "verdict": verdict, "icon": _file_icon(name),
+            "identical": identical is True, "differs": identical is False,
+            "oldExists": old["exists"], "currentExists": cur["exists"],
+            "isFile": old["kind"] == "File", "rows": rows}
 
 
 def _show_in_file_manager(paths: list[str], folder: str) -> None:

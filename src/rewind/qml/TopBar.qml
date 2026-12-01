@@ -45,6 +45,22 @@ Rectangle {
         Item { Layout.fillWidth: true }
 
         ToolButton {
+            icon.name: "view-filter"
+            checkable: true
+            checked: app.onlyChanges
+            enabled: !app.isNow
+            onToggled: app.onlyChanges = checked
+            focusPolicy: Qt.TabFocus
+            display: AbstractButton.TextBesideIcon
+            text: qsTr("Only Changes")
+            Accessible.name: text
+            ToolTip.visible: hovered
+            ToolTip.delay: 500
+            ToolTip.text: app.isNow ? qsTr("Choose an earlier time to see what changed since")
+                                    : qsTr("Show only files deleted or changed since this time")
+        }
+
+        ToolButton {
             icon.name: "view-hidden"
             checkable: true
             checked: app.showHidden

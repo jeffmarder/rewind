@@ -133,6 +133,54 @@ class HomeSource:
     def is_live_dir(self, parts: list[str]) -> bool:
         return self.has_dir(None, parts)
 
+    # -- opening and comparing ----------------------------------------------
+
+    def live_path(self, parts: list[str], name: str) -> str:
+        return os.path.join(self.home, *parts, name)
+
+    def open_copy(self, number: int, parts: list[str], name: str, stamp: str) -> str:
+        from rewind import opencopy
+        dir_fd = _open_parts(self._base_fd(number), parts)
+        try:
+            return opencopy.make_copy(dir_fd, name, number, stamp)
+        finally:
+            os.close(dir_fd)
+
+    def _stat_in(self, number: int | None, parts: list[str], name: str):
+        try:
+            dir_fd = _open_parts(self._base_fd(number), parts)
+        except (OSError, SnapshotGone):
+            return None, -1
+        try:
+            return os.stat(name, dir_fd=dir_fd, follow_symlinks=False), dir_fd
+        except OSError:
+            os.close(dir_fd)
+            return None, -1
+
+    def compare(self, number: int, parts: list[str], name: str) -> dict:
+        """Metadata of both versions and whether their bytes are identical."""
+        from rewind import fsops
+        old, old_dir = self._stat_in(number, parts, name)
+        cur, cur_dir = self._stat_in(None, parts, name)
+        identical = None
+        try:
+            if old is not None and cur is not None and stat.S_ISREG(old.st_mode) \
+                    and stat.S_ISREG(cur.st_mode):
+                a = safeopen.open_file(old_dir, name)
+                try:
+                    b = safeopen.open_file(cur_dir, name)
+                    try:
+                        identical = fsops.same_contents(a, b)
+                    finally:
+                        os.close(b)
+                finally:
+                    os.close(a)
+        finally:
+            for fd in (old_dir, cur_dir):
+                if fd >= 0:
+                    os.close(fd)
+        return {"old": old, "current": cur, "identical": identical}
+
     # -- restoring ----------------------------------------------------------
 
     def _restorer(self, number: int, stamp: str):
@@ -219,6 +267,30 @@ class SampleSource:
 
     def is_live_dir(self, parts: list[str]) -> bool:
         return self.has_dir(None, parts)
+
+    def live_path(self, parts: list[str], name: str) -> str:
+        return os.path.join(self.home, *parts, name)
+
+    def open_copy(self, number: int, parts: list[str], name: str, stamp: str) -> str:
+        raise SourceProblem("sample", "Sample files can’t be opened")
+
+    def compare(self, number: int, parts: list[str], name: str) -> dict:
+        def find(n):
+            try:
+                return next((e for e in self.listdir(n, parts) if e.name == name), None)
+            except OSError:
+                return None
+
+        def fake_stat(e):
+            if e is None:
+                return None
+            mode = (stat.S_IFDIR | 0o755) if e.is_dir else (stat.S_IFREG | 0o644)
+            return os.stat_result((mode, 0, 0, 1, os.getuid(), os.getgid(), e.size,
+                                   int(e.mtime), int(e.mtime), int(e.mtime)))
+        old, cur = find(number), find(None)
+        identical = None if old is None or cur is None or old.is_dir else \
+            (old.size == cur.size and int(old.mtime) == int(cur.mtime))
+        return {"old": fake_stat(old), "current": fake_stat(cur), "identical": identical}
 
     def restore(self, number: int, parts: list[str], names: list[str], policy: str,
                 stamp: str) -> dict:

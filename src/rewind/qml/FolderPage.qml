@@ -166,18 +166,19 @@ FocusScope {
                     maximumLineCount: 2
                     elide: Text.ElideRight
                 }
-                Label {
+                Badge {
                     anchors.horizontalCenter: parent.horizontalCenter
                     visible: tile.modelData.deletedSince
                     text: qsTr("Deleted since")
-                    color: Theme.badgeText
-                    font.pointSize: Qt.application.font.pointSize * 0.82
-                    font.weight: Font.DemiBold
-                    topPadding: 2
-                    bottomPadding: 2
-                    leftPadding: 8
-                    rightPadding: 8
-                    background: Rectangle { radius: height / 2; color: Theme.badgeFill }
+                    textColor: Theme.badgeText
+                    fill: Theme.badgeFill
+                }
+                Badge {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    visible: tile.modelData.changedSince
+                    text: qsTr("Changed since")
+                    textColor: Theme.changedText
+                    fill: Theme.changedFill
                 }
             }
 
@@ -185,24 +186,59 @@ FocusScope {
                 id: mouse
                 anchors.fill: parent
                 hoverEnabled: true
-                acceptedButtons: Qt.LeftButton
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
                 onPressed: grid.forceActiveFocus()
                 onClicked: mouseEvent => {
                     grid.syncing = true
                     grid.currentIndex = tile.index
                     grid.syncing = false
-                    if (mouseEvent.modifiers & Qt.ControlModifier)
+                    if (mouseEvent.button === Qt.RightButton) {
+                        if (!tile.selected)
+                            app.selectOnly(tile.modelData.name)
+                        itemMenu.popup()
+                    } else if (mouseEvent.modifiers & Qt.ControlModifier) {
                         app.toggle(tile.modelData.name)
-                    else
+                    } else {
                         app.selectOnly(tile.modelData.name)
+                    }
                 }
-                onDoubleClicked: app.openEntry(tile.modelData.name)
+                onDoubleClicked: mouseEvent => {
+                    if (mouseEvent.button === Qt.LeftButton)
+                        app.openEntry(tile.modelData.name)
+                }
             }
 
-            ToolTip.visible: mouse.containsMouse && !mouse.pressed
+            Menu {
+                id: itemMenu
+                MenuItem {
+                    text: tile.modelData.isDir ? qsTr("Open Folder")
+                          : page.isNow ? qsTr("Open") : qsTr("Open This Version")
+                    icon.name: tile.modelData.isDir ? "folder-open" : "document-open"
+                    onTriggered: app.openEntry(tile.modelData.name)
+                }
+                MenuItem {
+                    visible: !page.isNow && !tile.modelData.isDir
+                    height: visible ? implicitHeight : 0
+                    text: qsTr("Compare with Current…")
+                    icon.name: "view-split-left-right"
+                    onTriggered: app.compare(tile.modelData.name)
+                }
+                MenuSeparator { visible: !page.isNow; height: visible ? implicitHeight : 0 }
+                MenuItem {
+                    visible: !page.isNow
+                    height: visible ? implicitHeight : 0
+                    text: app.selectionCount > 1 ? qsTr("Restore %1 Items…").arg(app.selectionCount)
+                                                 : qsTr("Restore…")
+                    icon.name: "document-revert"
+                    onTriggered: win.requestRestore()
+                }
+            }
+
+            ToolTip.visible: mouse.containsMouse && !mouse.pressed && !itemMenu.visible
             ToolTip.delay: 700
             ToolTip.text: tile.modelData.name + "\n" + tile.modelData.detail
-                          + (tile.modelData.changedSince ? "\n" + qsTr("Changed since this snapshot") : "")
+                          + (tile.modelData.changedSince
+                             ? "\n" + qsTr("Size or modification time differs from the current version") : "")
         }
 
         Component.onCompleted: page.syncCurrent()
@@ -217,7 +253,8 @@ FocusScope {
 
         ThemeIcon {
             Layout.alignment: Qt.AlignHCenter
-            name: page.folderState === "empty" ? "folder|inode-directory" : page.absentIcon
+            name: page.folderState === "empty" ? "folder|inode-directory"
+                  : page.folderState === "nochanges" ? "dialog-ok-apply" : page.absentIcon
             size: 64
             opacity: 0.55
         }
@@ -230,6 +267,8 @@ FocusScope {
             font.weight: Font.DemiBold
             text: page.folderState === "empty"
                   ? (page.isNow ? qsTr("This folder is empty") : qsTr("This folder was empty at this time"))
+                  : page.folderState === "nochanges"
+                  ? qsTr("No files here have changed since this time")
                   : page.absentTitle
         }
         Label {

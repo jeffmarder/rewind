@@ -5,6 +5,7 @@ from __future__ import annotations
 import configparser
 import os
 import sys
+import threading
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote
@@ -177,18 +178,27 @@ def run(path: str | None, *, sample_mode: bool = False) -> int:
         now = None
         special = _special_icons(src.home)
 
+    if not sample_mode:
+        from rewind import opencopy
+        threading.Thread(target=opencopy.clean_old, name="rewind-clean", daemon=True).start()
+
     parts, select, notice = resolve_start(path, src, sample_mode=sample_mode)
     controller = Controller(src, Loader(), now=now, parts=parts, select=select, notice=notice,
                             special_icons=special, motion_factor=_motion_factor(),
                             sample_mode=sample_mode)
     qapp.aboutToQuit.connect(controller.shutdown)
 
-    # Development aid: REWIND_AT=-4 starts that many points back from Now.
+    # Development aids: REWIND_AT=-4 starts that many points back from Now;
+    # REWIND_COMPARE=name then opens the compare sheet for that file;
+    # REWIND_ONLY_CHANGES=1 turns the filter on.
     if (at := os.environ.get("REWIND_AT")) is not None:
         def jump() -> None:
             controller.snapshotsChanged.disconnect(jump)
             i = int(at)
             controller.timeIndex = i if i >= 0 else len(controller.snapshots) + i
+            controller.onlyChanges = os.environ.get("REWIND_ONLY_CHANGES") == "1"
+            if name := os.environ.get("REWIND_COMPARE"):
+                QTimer.singleShot(400, lambda: controller.compare(name))
         controller.snapshotsChanged.connect(jump)
 
     engine = QQmlApplicationEngine()
