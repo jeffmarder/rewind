@@ -45,14 +45,18 @@ def make_copy(src_dir_fd: int, name: str, number: int, stamp: str, root: str | N
             raise IsADirectoryError(name)
         try:
             existing = os.stat(target, follow_symlinks=False)
-            if existing.st_size == st.st_size and existing.st_mtime_ns == st.st_mtime_ns:
+            if stat.S_ISREG(existing.st_mode) and existing.st_size == st.st_size \
+                    and existing.st_mtime_ns == st.st_mtime_ns:
                 return target  # already made this session or recently
-            os.chmod(target, 0o600)
-            os.unlink(target)
+            os.unlink(target)   # unlinking needs no write permission on the file
         except FileNotFoundError:
             pass
         tmp = target + ".partial"
-        dst = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC,
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        dst = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
                       0o600)
         try:
             fsops.copy_contents(src, dst)
@@ -80,7 +84,6 @@ def clean_old(root: str | None = None, now: float | None = None) -> None:
                 f = os.path.join(path, name)
                 # ctime is when the copy was made; mtime is the old version's own time.
                 if now - os.stat(f, follow_symlinks=False).st_ctime > MAX_AGE_SECONDS:
-                    os.chmod(f, 0o600)
                     os.unlink(f)
             if not os.listdir(path):
                 os.rmdir(path)

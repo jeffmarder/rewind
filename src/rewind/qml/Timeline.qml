@@ -34,6 +34,7 @@ Rectangle {
 
         ThemeIcon { name: "view-history"; size: 32; opacity: 0.55 }
         Label {
+            textFormat: Text.PlainText  // names are never markup
             width: parent.width
             text: app.historyProblemTitle
             color: Theme.text
@@ -41,6 +42,7 @@ Rectangle {
             wrapMode: Text.Wrap
         }
         Label {
+            textFormat: Text.PlainText  // names are never markup
             width: parent.width
             visible: text !== ""
             text: app.historyProblemDetail
@@ -96,6 +98,7 @@ Rectangle {
                 visible: rows.count > 0 && parent.section !== rows.get(0).group
             }
             Label {
+                textFormat: Text.PlainText  // names are never markup
                 x: 30
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 6
@@ -154,6 +157,7 @@ Rectangle {
             }
 
             Label {
+                textFormat: Text.PlainText  // names are never markup
                 anchors.left: parent.left
                 anchors.leftMargin: 32
                 anchors.right: parent.right

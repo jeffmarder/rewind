@@ -23,6 +23,7 @@ Rectangle {
                 spacing: 2
 
                 Label {
+                    textFormat: Text.PlainText  // names are never markup
                     visible: crumb.index > 0
                     text: "›"
                     color: Theme.subtle
@@ -75,6 +76,7 @@ Rectangle {
         }
 
         Label {
+            textFormat: Text.PlainText  // names are never markup
             visible: app.sampleMode
             text: qsTr("Prototype · sample data")
             color: Theme.subtle

@@ -13,28 +13,34 @@ Dialog {
     anchors.centerIn: parent
     width: Math.min(500, parent.width - 48)
     modal: true
-    title: plan.conflicts.length === 1
-           ? qsTr("“%1” already exists").arg(plan.conflicts[0])
-           : qsTr("%1 items already exist").arg(plan.conflicts.length)
+    // The style draws the title as rich text, so it never contains a file name.
+    title: plan.conflicts.length === 1 ? qsTr("This item already exists")
+                                       : qsTr("%1 items already exist").arg(plan.conflicts.length)
 
     onOpened: keepBoth.forceActiveFocus()
 
     contentItem: ColumnLayout {
         spacing: 10
         Label {
+            textFormat: Text.PlainText  // names are never markup
             Layout.fillWidth: true
             wrapMode: Text.Wrap
-            text: qsTr("A current version is in %1. The version you are restoring is from %2.")
-                  .arg(dlg.plan.folder).arg(dlg.plan.when)
+            text: (dlg.plan.conflicts.length === 1
+                   ? qsTr("“%1” already exists in %2.").arg(dlg.plan.conflicts[0]).arg(dlg.plan.folder)
+                   : qsTr("These already exist in %1: %2.").arg(dlg.plan.folder)
+                         .arg(dlg.plan.conflicts.join(", ")))
+                  + " " + qsTr("The version you are restoring is from %1.").arg(dlg.plan.when)
         }
         Label {
+            textFormat: Text.PlainText  // names are never markup
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             color: Theme.subtle
             text: (dlg.plan.keepBothName
                    ? qsTr("Keep Both saves the restored copy as “%1”.").arg(dlg.plan.keepBothName) + " "
                    : "")
-                  + qsTr("Replace moves the current version to the Trash.")
+                  + qsTr("Replace moves the current version to the Trash. Items inside folders "
+                         + "are always kept alongside their current versions.")
         }
     }
 

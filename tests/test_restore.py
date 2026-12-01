@@ -258,3 +258,80 @@ class OpenCopyTests(unittest.TestCase):
         os.makedirs(os.path.join(self.snap, "Folder"))
         with self.assertRaises(OSError):
             self.opencopy.make_copy(self.fd, "Folder", 374, STAMP, root=self.cache)
+
+
+class SecurityReviewRegressionTests(unittest.TestCase):
+    """Fixes from the 2026-12-01 security review."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        t = self.tmp.name
+        self.snap, self.live = os.path.join(t, "snap"), os.path.join(t, "live")
+        os.makedirs(self.snap)
+        os.makedirs(self.live)
+        self.trash = Trash(os.path.join(t, "Trash"))
+        self.snap_fd = os.open(self.snap, os.O_RDONLY | os.O_DIRECTORY)
+        self.live_fd = os.open(self.live, os.O_RDONLY | os.O_DIRECTORY)
+        self.r = Restorer(self.snap_fd, self.live_fd, self.live, self.trash, STAMP)
+
+    def tearDown(self):
+        os.close(self.snap_fd)
+        os.close(self.live_fd)
+        self.trash.close()
+        self.tmp.cleanup()
+
+    def test_replace_never_swaps_a_live_folder_for_an_old_symlink(self):
+        os.symlink("/tmp/elsewhere", os.path.join(self.snap, "Docs"))
+        os.makedirs(os.path.join(self.live, "Docs"))
+        write(os.path.join(self.live, "Docs", "keep.txt"), "mine")
+        [o] = self.r.restore([], ["Docs"], REPLACE)
+        self.assertEqual(o.status, "failed")
+        self.assertTrue(os.path.isdir(os.path.join(self.live, "Docs")))
+        self.assertEqual(os.listdir(os.path.join(self.trash.root, "files")), [])
+
+    def test_replace_does_not_reach_inside_folders(self):
+        write(os.path.join(self.snap, "Proj", "a.txt"), "old")
+        write(os.path.join(self.live, "Proj", "a.txt"), "current")
+        [o] = self.r.restore([], ["Proj"], REPLACE)
+        self.assertEqual(read(os.path.join(self.live, "Proj", "a.txt")), "current")
+        self.assertEqual(read(os.path.join(self.live, "Proj", f"a ({STAMP}).txt")), "old")
+        self.assertEqual(os.listdir(os.path.join(self.trash.root, "files")), [])
+
+    def test_folders_keep_the_sticky_bit(self):
+        os.makedirs(os.path.join(self.snap, "Shared"))
+        os.chmod(os.path.join(self.snap, "Shared"), 0o1777)
+        self.r.restore([], ["Shared"], KEEP_BOTH)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.live, "Shared")).st_mode), 0o1777)
+
+    def test_fifo_cannot_hang_opening(self):
+        from rewind import opencopy, safeopen
+        os.mkfifo(os.path.join(self.snap, "pipe"))
+        with self.assertRaises(OSError):
+            safeopen.open_file(self.snap_fd, "pipe")   # returns at once instead of blocking
+        with self.assertRaises(OSError):
+            opencopy.make_copy(self.snap_fd, "pipe", 1, STAMP, root=os.path.join(self.tmp.name, "c"))
+        [o] = self.r.restore([], ["pipe"], KEEP_BOTH)
+        self.assertEqual(o.status, "skipped")
+
+    def test_pathological_diffs_finish_quickly(self):
+        import time
+        from rewind import diffing
+        cases = [("word " * 200_000, "word " * 199_999 + "other"),            # one 1 MB line
+                 ("same\n" * 2999 + "a\n", "same\n" * 2999 + "b\n"),         # many identical lines
+                 ("x\n" * 15000, "y\n" * 15000)]                              # all lines differ
+        for a, b in cases:
+            start = time.monotonic()
+            diffing.text_diff(a, b)
+            self.assertLess(time.monotonic() - start, 5, a[:20])
+
+    def test_every_qml_label_is_plain_text(self):
+        import glob
+        import re
+        here = os.path.join(os.path.dirname(__file__), "..", "src", "rewind", "qml")
+        for path in glob.glob(os.path.join(here, "*.qml")):
+            with open(path) as f:
+                lines = f.read().split("\n")
+            for i, line in enumerate(lines):
+                if re.search(r"(^|\s|:\s)Label \{\s*$", line):
+                    window = "\n".join(lines[i + 1:i + 3])
+                    self.assertIn("Text.PlainText", window, f"{os.path.basename(path)}:{i + 1}")

@@ -4,6 +4,7 @@ import QtQuick.Controls
 // A text action inside the toast; keyboard-reachable and announced as a button.
 Label {
     id: action
+    textFormat: Text.PlainText  // names are never markup
     signal activated()
 
     color: Theme.toastAction

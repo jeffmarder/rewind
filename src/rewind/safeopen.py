@@ -94,5 +94,19 @@ def open_dir(dir_fd: int, path: str) -> int:
 
 
 def open_file(dir_fd: int, path: str) -> int:
-    """Open a regular file beneath ``dir_fd`` for reading."""
-    return openat2(dir_fd, path, os.O_RDONLY | os.O_NOFOLLOW)
+    """Open a regular file beneath ``dir_fd`` for reading.
+
+    Opened non-blocking first so a FIFO or device planted in a snapshot
+    cannot hang the caller, then refused unless it is a regular file.
+    """
+    import fcntl
+    import stat
+    fd = openat2(dir_fd, path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", path)
+        fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) & ~os.O_NONBLOCK)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd

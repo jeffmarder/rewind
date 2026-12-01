@@ -42,6 +42,7 @@ ColumnLayout {
         }
         Item { Layout.fillWidth: true }
         Label {
+            textFormat: Text.PlainText  // names are never markup
             visible: view.swipe
             text: qsTr("Drag to compare")
             color: Theme.surfaceSubtle
@@ -68,6 +69,7 @@ ColumnLayout {
                 spacing: 6
 
                 Label {
+                    textFormat: Text.PlainText  // names are never markup
                     text: modelData.title
                     font.weight: Font.DemiBold
                     color: Theme.surfaceText
@@ -90,6 +92,7 @@ ColumnLayout {
                     BusyIndicator { anchors.centerIn: parent; running: img.status === Image.Loading }
                 }
                 Label {
+                    textFormat: Text.PlainText  // names are never markup
                     text: view.dims(img)
                     color: Theme.surfaceSubtle
                 }
@@ -148,6 +151,7 @@ ColumnLayout {
             }
         }
         Label {
+            textFormat: Text.PlainText  // names are never markup
             anchors { left: parent.left; top: parent.top; margins: 14 }
             text: view.leftTitle
             color: Theme.surfaceText
@@ -155,6 +159,7 @@ ColumnLayout {
             background: Rectangle { color: Theme.surface; opacity: 0.85; radius: 4 }
         }
         Label {
+            textFormat: Text.PlainText  // names are never markup
             anchors { right: parent.right; top: parent.top; margins: 14 }
             text: view.rightTitle
             color: Theme.surfaceText

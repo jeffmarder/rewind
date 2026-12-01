@@ -38,7 +38,7 @@ if [ "${1:-install}" = uninstall ]; then
     exit 0
 fi
 
-python3 -c 'import jeepney' 2>/dev/null || {
+python3 -I -c 'import jeepney' 2>/dev/null || {
     echo "the helper needs python jeepney (Arch: python-jeepney, Gentoo: dev-python/jeepney)" >&2
     exit 1
 }

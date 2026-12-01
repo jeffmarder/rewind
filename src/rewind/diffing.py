@@ -14,6 +14,11 @@ from difflib import SequenceMatcher
 TEXT_LIMIT = 2 * 1024 * 1024   # bytes per version
 LINE_LIMIT = 20000             # lines per version
 CONTEXT = 3                    # unchanged lines kept around each change
+# difflib's matcher is quadratic in the worst case; keep pathological input
+# (one enormous line, thousands of identical lines) from tying up the app.
+TOKEN_LIMIT = 400              # tokens per line for word-level highlighting
+EXACT_LINES = 3000             # beyond this, let difflib skip very common lines
+DISPLAY_CHARS = 4000           # longer lines are shortened for display
 _TOKENS = re.compile(r"\w+|\s+|[^\w\s]", re.UNICODE)
 
 
@@ -26,13 +31,22 @@ def decode_text(data: bytes | None) -> str | None:
         return None
 
 
+def _clip(text: str) -> str:
+    if len(text) <= DISPLAY_CHARS:
+        return text
+    return text[:DISPLAY_CHARS] + f" … ({len(text) - DISPLAY_CHARS:,} more characters)"
+
+
 def _segments(text: str, changed: bool) -> list:
+    text = _clip(text)
     return [[text, changed]] if text else []
 
 
 def _word_diff(a: str, b: str) -> tuple[list, list]:
     """Mark changed words within a pair of changed lines."""
     ta, tb = _TOKENS.findall(a), _TOKENS.findall(b)
+    if len(ta) > TOKEN_LIMIT or len(tb) > TOKEN_LIMIT:
+        return _segments(_clip(a), True), _segments(_clip(b), True)
     sm = SequenceMatcher(None, ta, tb, autojunk=False)
     if sm.ratio() < 0.35:  # mostly rewritten: highlight whole lines, not confetti
         return _segments(a, True), _segments(b, True)
@@ -60,7 +74,7 @@ def text_diff(a: str, b: str, context: int = CONTEXT) -> dict:
     al, bl = a.splitlines(), b.splitlines()
     if len(al) > LINE_LIMIT or len(bl) > LINE_LIMIT:
         return {"kind": "none", "reason": f"Too many lines to compare here (over {LINE_LIMIT:,})."}
-    sm = SequenceMatcher(None, al, bl, autojunk=False)
+    sm = SequenceMatcher(None, al, bl, autojunk=max(len(al), len(bl)) > EXACT_LINES)
     rows, added, removed, changed = [], 0, 0, 0
     for tag, i1, i2, j1, j2 in sm.get_opcodes():
         if tag == "equal":

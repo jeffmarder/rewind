@@ -9,13 +9,20 @@ ExecStart=/usr/lib/rewind/rewind-helper
 
 # Started on demand by the system bus; exits after a short idle period.
 # It needs to traverse root-owned snapshot directories, drop to the caller's
-# identity in a child process (CAP_SETUID, CAP_SETGID), and clone the caller's
+# filesystem identity in a child process (CAP_SETUID, CAP_SETGID), and clone the caller's
 # snapshot home into a detached read-only mount so the descriptor it hands out
 # cannot reach the rest of the snapshot (CAP_SYS_ADMIN, for open_tree).
 # RestrictSUIDSGID is deliberately absent: its seccomp filter blocks openat2
 # entirely (it cannot inspect openat2's flags). The helper creates no files,
 # and NoNewPrivileges plus the capability set already cover that risk.
-CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_SYS_ADMIN
+# CAP_DAC_READ_SEARCH lets root traverse a private (0700) home to reach a
+# per-user .snapshots; the child that opens the caller's files drops it
+# automatically when it switches its filesystem identity.
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_SYS_ADMIN CAP_DAC_READ_SEARCH
+# Only ordinary service system calls, plus the two mount calls it needs.
+# Others fail with ENOSYS, which safeopen treats as "use the fallback".
+SystemCallFilter=@system-service open_tree mount_setattr
+SystemCallErrorNumber=ENOSYS
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only

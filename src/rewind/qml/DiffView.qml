@@ -35,6 +35,7 @@ ColumnLayout {
         spacing: 14
 
         Label {
+            textFormat: Text.PlainText  // names are never markup
             text: [view.diff.changed === 1 ? qsTr("1 line changed")
                    : view.diff.changed ? qsTr("%1 lines changed").arg(view.diff.changed) : "",
                    view.diff.removed === 1 ? qsTr("1 line removed")
@@ -59,6 +60,7 @@ ColumnLayout {
         Repeater {
             model: [view.leftTitle, view.rightTitle]
             delegate: Label {
+                textFormat: Text.PlainText  // names are never markup
                 required property string modelData
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
@@ -106,6 +108,7 @@ ColumnLayout {
                 visible: row.kind === "fold"
                 color: Theme.diffGutter
                 Label {
+                    textFormat: Text.PlainText  // names are never markup
                     anchors.centerIn: parent
                     text: row.modelData.count === 1 ? qsTr("⋯  1 unchanged line  ⋯")
                           : qsTr("⋯  %1 unchanged lines  ⋯").arg(row.modelData.count || 0)

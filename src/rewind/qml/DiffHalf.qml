@@ -17,6 +17,7 @@ Rectangle {
         height: parent.height
         color: Theme.diffGutter
         Label {
+            textFormat: Text.PlainText  // names are never markup
             anchors.right: parent.right
             anchors.rightMargin: 8
             anchors.top: parent.top

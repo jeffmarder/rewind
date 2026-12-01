@@ -28,6 +28,7 @@ Rectangle {
         spacing: 10
 
         Label {
+            textFormat: Text.PlainText  // names are never markup
             Layout.fillWidth: true
             color: Theme.subtle
             elide: Text.ElideRight

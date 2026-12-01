@@ -63,6 +63,7 @@ FocusScope {
 
         ThemeIcon { name: page.titleIcon; size: 22 }
         Label {
+            textFormat: Text.PlainText  // names are never markup
             Layout.fillWidth: true
             text: page.title
             color: Theme.surfaceText
@@ -77,6 +78,7 @@ FocusScope {
             implicitHeight: 22
         }
         Label {
+            textFormat: Text.PlainText  // names are never markup
             text: page.itemCountText
             color: Theme.surfaceSubtle
         }
@@ -162,6 +164,7 @@ FocusScope {
                     size: 52
                 }
                 Label {
+                    textFormat: Text.PlainText  // names are never markup
                     width: parent.width
                     text: tile.modelData.name
                     color: Theme.surfaceText
@@ -238,11 +241,18 @@ FocusScope {
                 }
             }
 
-            ToolTip.visible: mouse.containsMouse && !mouse.pressed && !itemMenu.visible
-            ToolTip.delay: 700
-            ToolTip.text: tile.modelData.name + "\n" + tile.modelData.detail
+            // A tooltip of our own: the style's shared tooltip renders rich text.
+            ToolTip {
+                visible: mouse.containsMouse && !mouse.pressed && !itemMenu.visible
+                delay: 700
+                contentItem: Text {
+                    textFormat: Text.PlainText
+                    color: Theme.text
+                    text: tile.modelData.name + "\n" + tile.modelData.detail
                           + (tile.modelData.changedSince
                              ? "\n" + qsTr("Size or modification time differs from the current version") : "")
+                }
+            }
         }
 
         Component.onCompleted: page.syncCurrent()
@@ -263,6 +273,7 @@ FocusScope {
             opacity: 0.55
         }
         Label {
+            textFormat: Text.PlainText  // names are never markup
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
@@ -276,6 +287,7 @@ FocusScope {
                   : page.absentTitle
         }
         Label {
+            textFormat: Text.PlainText  // names are never markup
             Layout.fillWidth: true
             visible: text !== ""
             horizontalAlignment: Text.AlignHCenter

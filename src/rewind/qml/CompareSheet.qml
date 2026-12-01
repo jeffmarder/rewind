@@ -83,6 +83,7 @@ Popup {
                 Layout.fillWidth: true
                 spacing: 2
                 Label {
+                    textFormat: Text.PlainText  // names are never markup
                     Layout.fillWidth: true
                     text: sheet.data.name
                     color: Theme.surfaceText
@@ -91,6 +92,7 @@ Popup {
                     elide: Text.ElideMiddle
                 }
                 Label {
+                    textFormat: Text.PlainText  // names are never markup
                     Layout.fillWidth: true
                     text: qsTr("Version from %1 compared with your current file").arg(sheet.data.when)
                           + (sheet.data.summary ? "  ·  " + sheet.data.summary : "")
@@ -142,6 +144,7 @@ Popup {
                     spacing: 18
                     Item { Layout.preferredWidth: 110 }
                     Label {
+                        textFormat: Text.PlainText  // names are never markup
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
                         text: sheet.data.when
@@ -150,6 +153,7 @@ Popup {
                         elide: Text.ElideRight
                     }
                     Label {
+                        textFormat: Text.PlainText  // names are never markup
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
                         text: qsTr("Now")
@@ -175,6 +179,7 @@ Popup {
                                          + (modelData.differs ? ", " + qsTr("differs") : "")
 
                         Label {
+                            textFormat: Text.PlainText  // names are never markup
                             Layout.preferredWidth: 110
                             text: detailRow.modelData.label
                             color: Theme.surfaceSubtle
@@ -182,6 +187,7 @@ Popup {
                         Repeater {
                             model: [detailRow.modelData.old, detailRow.modelData.current]
                             delegate: Label {
+                                textFormat: Text.PlainText  // names are never markup
                                 required property string modelData
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 1
@@ -235,6 +241,7 @@ Popup {
                 }
 
                 Label {
+                    textFormat: Text.PlainText  // names are never markup
                     Layout.fillWidth: true
                     Layout.leftMargin: 22
                     Layout.rightMargin: 22
@@ -257,6 +264,7 @@ Popup {
             spacing: 10
 
             Label {
+                textFormat: Text.PlainText  // names are never markup
                 Layout.fillWidth: true
                 text: sheet.data.identical
                       ? qsTr("Byte-for-byte identical; restoring would change nothing.")

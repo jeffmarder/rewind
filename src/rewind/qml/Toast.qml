@@ -39,6 +39,7 @@ Rectangle {
             spacing: 1
             Label {
                 id: msg
+                textFormat: Text.PlainText  // names are never markup
                 Layout.maximumWidth: 420
                 color: Theme.toastText
                 font.weight: Font.DemiBold
@@ -46,6 +47,7 @@ Rectangle {
             }
             Label {
                 id: det
+                textFormat: Text.PlainText  // names are never markup
                 visible: text !== ""
                 color: Theme.toastSubtle
                 font.pointSize: Qt.application.font.pointSize * 0.9

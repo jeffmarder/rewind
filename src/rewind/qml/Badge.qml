@@ -5,6 +5,7 @@ import QtQuick.Controls
 // colour only reinforces it.
 Label {
     id: badge
+    textFormat: Text.PlainText  // names are never markup
     property color textColor: Theme.subtle
     property color fill: "transparent"
 

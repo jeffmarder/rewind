@@ -172,6 +172,7 @@ Item {
 
         Label {
             id: caption
+            textFormat: Text.PlainText  // names are never markup
             text: app.caption
             color: Theme.text
             font.pointSize: Qt.application.font.pointSize * 1.6
@@ -180,6 +181,7 @@ Item {
             Accessible.name: qsTr("Showing %1, %2").arg(app.caption).arg(app.captionDetail)
         }
         Label {
+            textFormat: Text.PlainText  // names are never markup
             anchors.baseline: caption.baseline
             text: "·  " + app.captionDetail
             color: Theme.subtle

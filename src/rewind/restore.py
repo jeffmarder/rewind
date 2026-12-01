@@ -9,9 +9,11 @@ Rules (see the design notes, "Restore behaviour" and "Restoration and safety"):
   (a reflink when possible, so it is instant and needs no space), then
   committed with renameat2: RENAME_NOREPLACE for new names, so a file that
   appears meanwhile is never clobbered, or RENAME_EXCHANGE for Replace.
-* Folders are merged: missing items are restored, unrelated live files are
-  left alone, and conflicts inside follow the chosen policy.
-* Permissions are restored without setuid, setgid or sticky bits; ownership
+* Folders are merged: missing items are restored and unrelated live files
+  are left alone. Replace applies only to the items the user chose and saw
+  in the conflict dialog; conflicts further inside folders always keep both.
+* Permissions are restored without setuid or setgid bits (folders keep the
+  sticky bit); ownership
   is always the user's. Timestamps are restored. Extended attributes are not.
 * Every item gets its own outcome; a multi-item restore is not atomic.
 """
@@ -53,7 +55,10 @@ def _errmsg(e: OSError) -> str:
 
 
 def _mode(st: os.stat_result) -> int:
-    return stat.S_IMODE(st.st_mode) & 0o777  # never setuid, setgid or sticky
+    """Permissions to restore: never setuid or setgid. Folders keep the sticky
+    bit, which stops users deleting each other's files in a shared folder."""
+    keep = 0o1777 if stat.S_ISDIR(st.st_mode) else 0o777
+    return stat.S_IMODE(st.st_mode) & keep
 
 
 class Restorer:
@@ -221,6 +226,9 @@ class Restorer:
               policy: str) -> Outcome:
         target = os.readlink(name, dir_fd=src_dir)
         live = _lstat(dest_dir, name)
+        if live is not None and stat.S_ISDIR(live.st_mode) and policy == REPLACE:
+            return Outcome(name, "failed", failed=1,
+                           message="A folder with this name exists now")
         if live is not None and stat.S_ISLNK(live.st_mode) \
                 and os.readlink(name, dir_fd=dest_dir) == target:
             return Outcome(name, "unchanged", dest=name, message="Already identical")
@@ -268,7 +276,8 @@ class Restorer:
             outcome = Outcome(name, "restored" if created else "merged", dest=target)
             children: list[Outcome] = []
             for child in sorted(os.listdir(sub_src)):
-                children.append(self._item(sub_src, sub_dest, parts + [target], child, policy))
+                # Nested conflicts were never shown to the user: keep both.
+                children.append(self._item(sub_src, sub_dest, parts + [target], child, KEEP_BOTH))
             outcome.restored = sum(c.restored for c in children)
             outcome.failed = sum(c.failed for c in children)
             if created:

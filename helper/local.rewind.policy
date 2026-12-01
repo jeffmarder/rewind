@@ -6,15 +6,16 @@
 
   <!-- The helper only reveals the caller's own home folder as it was in each
        snapshot, with the caller's own permissions applied, so people at the
-       computer need no password. Administrators can tighten this with a
-       polkit rule. -->
+       computer need no password. Inactive and remote sessions are refused
+       (the helper never asks polkit to prompt). Administrators can change
+       either with a polkit rule. -->
   <action id="local.rewind.browse-home-history">
     <description>Browse earlier versions of your home folder</description>
     <message>Authentication is required to browse earlier versions of your home folder</message>
     <icon_name>document-revert</icon_name>
     <defaults>
-      <allow_any>auth_admin</allow_any>
-      <allow_inactive>auth_admin</allow_inactive>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
       <allow_active>yes</allow_active>
     </defaults>
   </action>

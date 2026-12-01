@@ -9,7 +9,7 @@ Security model (see the design notes, "Permission model"):
 * Root is used only to get past ``<subvolume>/.snapshots`` (mode 0750 root),
   opening each path component with O_NOFOLLOW.
 * The caller's home inside the snapshot is opened by a child process that has
-  fully switched to the caller's uid, gid and groups, using openat2 with
+  switched its filesystem identity and groups to the caller's, using openat2 with
   RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS. The kernel therefore applies the
   caller's own permissions as they stood when the snapshot was taken. The
   result must be a directory owned by the caller.
@@ -27,6 +27,7 @@ import fcntl
 import os
 import pwd
 import re
+import signal
 import socket
 import stat
 import struct
@@ -122,12 +123,30 @@ def config_for_home(home: str, configs: list[Config]) -> Config:
     raise HelperError("NoConfig", "no Snapper configuration covers your home folder")
 
 
+BTRFS_SUBVOL_ROOT_INO = 256
+
+
 def _open_snapshots_dir(config: Config) -> int:
+    """Open <subvolume>/.snapshots, refusing one its users could have planted.
+
+    With per-user home configs the parent folder belongs to the user, who
+    could swap in their own .snapshots (with FIFOs, symlinks or a FUSE
+    mount). Snapper's own directory is a root-owned subvolume that nobody
+    else can write to, so require exactly that.
+    """
     path = os.path.join(config.subvolume, ".snapshots")
     try:
-        return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except OSError as e:
         raise HelperError("NoSnapshots", f"cannot open {path}: {e.strerror}") from None
+    st = os.fstat(fd)
+    # Owner is root in production; when running unprivileged (tests) it is us.
+    trusted = (st.st_uid == os.geteuid() and not st.st_mode & 0o022
+               and (os.geteuid() != 0 or st.st_ino == BTRFS_SUBVOL_ROOT_INO))
+    if not trusted:
+        os.close(fd)
+        raise HelperError("NoSnapshots", f"{path} is not a trusted Snapper snapshot directory")
+    return fd
 
 
 def _parse_date(text: str) -> int | None:
@@ -144,11 +163,10 @@ def list_snapshots(config: Config) -> list[tuple[int, int]]:
     try:
         result = []
         for entry in os.listdir(snaps_fd):
-            if not entry.isdigit() or entry.startswith("0"):
+            if not (entry.isascii() and entry.isdigit()) or entry.startswith("0"):
                 continue
             try:
-                info_fd = os.open(f"{entry}/info.xml", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
-                                  dir_fd=snaps_fd)
+                info_fd = safeopen.open_file(snaps_fd, f"{entry}/info.xml")
                 with os.fdopen(info_fd, "rb") as f:
                     root = ET.fromstring(f.read(64 * 1024))
                 os.stat(f"{entry}/snapshot", dir_fd=snaps_fd, follow_symlinks=False)
@@ -275,18 +293,42 @@ def _detached_mount(dir_fd: int) -> int:
     return mnt
 
 
+CHILD_TIMEOUT_SECONDS = 5
+_libc_fs = ctypes.CDLL(None, use_errno=True)
+_libc_fs.setfsuid.argtypes = [ctypes.c_uint32]
+_libc_fs.setfsgid.argtypes = [ctypes.c_uint32]
+_QUERY = 0xFFFFFFFF  # setfs[ug]id(-1) changes nothing and returns the current value
+
+
+def _close_fds_except(keep: set[int]) -> None:
+    last = 2
+    for fd in sorted(keep) + [os.sysconf("SC_OPEN_MAX")]:
+        os.closerange(last + 1, fd)
+        last = fd
+
+
 def _open_in_child(root_fd: int, rel_home: str, caller: Caller) -> int:
+    """Open the caller's snapshot home with the caller's file permissions.
+
+    The child switches only its filesystem identity (setfsuid/setfsgid) and
+    supplementary groups, so every permission check is made as the caller,
+    and changing fsuid away from 0 also drops the file-access capabilities.
+    Its real and effective IDs stay root, so the caller cannot signal it
+    (stop it, or crash it for a core dump). The parent still gives up after
+    a few seconds and kills it, so nothing can wedge the helper.
+    """
     parent_sock, child_sock = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
     pid = os.fork()
-    if pid == 0:  # child: drop to the caller completely, open, send the fd back
+    if pid == 0:
         code = 1
         try:
             parent_sock.close()
+            _close_fds_except({0, 1, 2, root_fd, child_sock.fileno()})
             os.setgroups(list(caller.groups))
-            os.setresgid(caller.gid, caller.gid, caller.gid)
-            os.setresuid(caller.uid, caller.uid, caller.uid)
-            if os.getresuid() != (caller.uid,) * 3 or os.geteuid() == 0:
-                raise HelperError("Internal", "failed to drop privileges")
+            _libc_fs.setfsgid(caller.gid)
+            _libc_fs.setfsuid(caller.uid)
+            if _libc_fs.setfsuid(_QUERY) != caller.uid or _libc_fs.setfsgid(_QUERY) != caller.gid:
+                raise HelperError("Internal", "failed to switch to the caller's identity")
             fd = _open_home_as_caller(root_fd, rel_home, caller)
             socket.send_fds(child_sock, [b"ok"], [fd])
             code = 0
@@ -300,8 +342,15 @@ def _open_in_child(root_fd: int, rel_home: str, caller: Caller) -> int:
             os._exit(code)
 
     child_sock.close()
+    parent_sock.settimeout(CHILD_TIMEOUT_SECONDS)
     try:
         msg, fds, _, _ = socket.recv_fds(parent_sock, 512, 1)
+    except (TimeoutError, OSError):
+        msg, fds = b"Unavailable:timed out opening the snapshot", []
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
     finally:
         parent_sock.close()
         _, status = os.waitpid(pid, 0)

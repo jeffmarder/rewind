@@ -32,7 +32,10 @@ IDLE_EXIT_SECONDS = 30
 POLKIT = DBusAddress("/org/freedesktop/PolicyKit1/Authority",
                      bus_name="org.freedesktop.PolicyKit1",
                      interface="org.freedesktop.PolicyKit1.Authority")
-ALLOW_USER_INTERACTION = 1
+# Never ask polkit to prompt: the helper is single-threaded, and an
+# authentication dialog nobody answers would block every other user.
+# Sessions that would need a password are simply refused.
+NO_INTERACTION = 0
 
 
 def log(text: str) -> None:
@@ -53,10 +56,8 @@ class Service:
     def authorised(self, sender: str) -> bool:
         subject = ("system-bus-name", {"name": ("s", sender)})
         msg = new_method_call(POLKIT, "CheckAuthorization", "(sa{sv})sa{ss}us",
-                              (subject, POLKIT_ACTION, {}, ALLOW_USER_INTERACTION, ""))
-        # Generous timeout: for inactive or remote sessions polkit may be
-        # waiting for someone to type an administrator password.
-        reply = self.outbox.send_and_get_reply(msg, timeout=300)
+                              (subject, POLKIT_ACTION, {}, NO_INTERACTION, ""))
+        reply = self.outbox.send_and_get_reply(msg, timeout=10)
         if reply.header.message_type == MessageType.error:
             log(f"polkit error: {reply.body}")
             return False

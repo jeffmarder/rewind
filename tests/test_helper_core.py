@@ -80,6 +80,24 @@ class HelperCoreTests(unittest.TestCase):
         self.assertEqual([n for n, _ in snaps], [1, 3])
         self.assertEqual(snaps[1][1], 1796130007)  # 2026-12-01 13:00:07 UTC
 
+    def test_untrusted_snapshot_directory_is_refused(self):
+        os.chmod(os.path.join(self.fx.subvol, ".snapshots"), 0o777)
+        with self.assertRaises(core.HelperError) as cm:
+            core.list_snapshots(self.fx.config)
+        self.assertEqual(cm.exception.name, "NoSnapshots")
+
+    def test_fifo_info_xml_does_not_hang_listing(self):
+        self.fx.snapshot(5, "2026-12-01 13:00:07")
+        base = os.path.join(self.fx.subvol, ".snapshots", "6")
+        os.makedirs(os.path.join(base, "snapshot"))
+        os.mkfifo(os.path.join(base, "info.xml"))
+        self.assertEqual([n for n, _ in core.list_snapshots(self.fx.config)], [5])
+
+    def test_non_ascii_digits_are_ignored(self):
+        self.fx.snapshot(5, "2026-12-01 13:00:07")
+        os.makedirs(os.path.join(self.fx.subvol, ".snapshots", "²"))
+        self.assertEqual([n for n, _ in core.list_snapshots(self.fx.config)], [5])
+
     def test_open_home_gives_a_listable_descriptor(self):
         self.fx.snapshot(5, "2026-12-01 13:00:07", files=("a.txt", "b.txt"))
         fd = core.open_home(self.fx.config, 5, self.fx.caller, require_read_only=False)
