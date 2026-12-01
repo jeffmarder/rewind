@@ -35,6 +35,11 @@ timeline focused); Escape or Ctrl+End returns to Now; Ctrl+H shows hidden files.
 Set `REWIND_REDUCED_MOTION=1` to preview the experience with animations off;
 otherwise Rewind follows KDE's animation speed setting.
 
+## Security
+
+See [SECURITY.md](SECURITY.md) for the threat model, what the privileged
+helper guarantees, and how to report problems.
+
 ## Tests
 
 ```sh

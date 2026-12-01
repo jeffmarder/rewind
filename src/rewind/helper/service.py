@@ -10,8 +10,8 @@ Methods (interface ``local.rewind.Helper1``):
       snapshot ``number``.
 
 Every call is authorised with polkit (action ``local.rewind.browse-home-history``)
-against the caller's bus name, and the caller's uid comes from the bus, not
-from arguments. The service exits after a short idle period; the bus starts it
+against the caller's bus name, the caller's uid comes from the bus, not from
+arguments, and callers that look sandboxed are refused (core.check_caller_process). The service exits after a short idle period; the bus starts it
 again on the next call.
 """
 
@@ -47,11 +47,28 @@ class Service:
         self.inbox = open_dbus_connection(bus=bus, enable_fds=True)
         # A separate connection for our own outgoing calls, so replies to them
         # never get mixed up with incoming requests.
-        self.outbox = open_dbus_connection(bus=bus)
+        self.outbox = open_dbus_connection(bus=bus, enable_fds=True)
+
+    def caller_credentials(self, sender: str) -> tuple[int, int, int | None]:
+        """(uid, pid, pidfd or None) of a bus peer, as the bus itself knows them."""
+        reply = self.outbox.send_and_get_reply(message_bus.GetConnectionCredentials(sender))
+        creds = reply.body[0]
+        pidfd = creds["ProcessFD"][1].to_raw_fd() if "ProcessFD" in creds else None
+        return int(creds["UnixUserID"][1]), int(creds.get("ProcessID", ("u", 0))[1]), pidfd
 
     def caller_uid(self, sender: str) -> int:
-        reply = self.outbox.send_and_get_reply(message_bus.GetConnectionUnixUser(sender))
-        return int(reply.body[0])
+        uid, _, pidfd = self.caller_credentials(sender)
+        if pidfd is not None:
+            os.close(pidfd)
+        return uid
+
+    def check_process(self, sender: str, caller) -> None:
+        _, pid, pidfd = self.caller_credentials(sender)
+        try:
+            core.check_caller_process(pid, pidfd, caller)
+        finally:
+            if pidfd is not None:
+                os.close(pidfd)
 
     def authorised(self, sender: str) -> bool:
         subject = ("system-bus-name", {"name": ("s", sender)})
@@ -80,6 +97,7 @@ class Service:
             if not self.authorised(sender):
                 raise core.HelperError("NotAuthorized", "not authorised to browse home history")
             caller = core.Caller.from_uid(self.caller_uid(sender))
+            self.check_process(sender, caller)
             config = core.config_for_home(caller.home, core.read_configs())
             if member == "ListSnapshots":
                 reply = new_method_return(msg, "sa(ux)",

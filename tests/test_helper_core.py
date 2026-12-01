@@ -136,6 +136,55 @@ class HelperCoreTests(unittest.TestCase):
         self.assertEqual(cm.exception.name, "NotOwner")
 
 
+class SandboxCheckTests(unittest.TestCase):
+    def test_reason_from_status(self):
+        ok = "Name:\tpython3\nNoNewPrivs:\t0\nSeccomp:\t0\n"
+        self.assertIsNone(core.sandbox_reason(ok))
+        self.assertIn("no-new-privileges", core.sandbox_reason(ok.replace("NoNewPrivs:\t0", "NoNewPrivs:\t1")))
+        self.assertIn("seccomp", core.sandbox_reason(ok.replace("Seccomp:\t0", "Seccomp:\t2")))
+        self.assertIsNotNone(core.sandbox_reason("Name:\tx\n"))  # can't tell: refuse
+
+    def _caller(self):
+        return core.Caller(os.getuid(), os.getgid(), (os.getgid(),), os.path.expanduser("~"))
+
+    def _spawn(self, *argv):
+        import subprocess
+        p = subprocess.Popen([*argv, "sleep", "30"])
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        import time
+        time.sleep(0.2)
+        return p.pid, os.pidfd_open(p.pid)
+
+    def test_ordinary_process_is_allowed(self):
+        pid, fd = self._spawn("env")
+        try:
+            core.check_caller_process(pid, fd, self._caller())
+        finally:
+            os.close(fd)
+
+    def test_no_new_privs_process_is_refused(self):
+        pid, fd = self._spawn("setpriv", "--no-new-privs")
+        try:
+            with self.assertRaises(core.HelperError) as cm:
+                core.check_caller_process(pid, fd, self._caller())
+            self.assertEqual(cm.exception.name, "Sandboxed")
+        finally:
+            os.close(fd)
+
+    def test_exited_or_unknown_caller_is_refused(self):
+        import subprocess
+        p = subprocess.Popen(["true"])
+        fd = os.pidfd_open(p.pid)
+        p.wait()
+        try:
+            with self.assertRaises(core.HelperError):
+                core.check_caller_process(p.pid, fd, self._caller())
+        finally:
+            os.close(fd)
+        with self.assertRaises(core.HelperError):
+            core.check_caller_process(0, None, self._caller())
+
+
 class CloseFdsTests(unittest.TestCase):
     def test_keeps_exactly_the_requested_descriptors(self):
         import socket

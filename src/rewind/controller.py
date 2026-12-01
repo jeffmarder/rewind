@@ -50,6 +50,10 @@ _PROBLEMS = {
     "denied": ("History isn’t available here",
                "This session isn’t allowed to read snapshots, for example because it is "
                "a remote login."),
+    "sandboxed": ("History isn’t available in a sandbox",
+                  "Rewind was started from a sandboxed environment (such as a Flatpak or "
+                  "firejail), which may not read your home folder’s history. Start it from "
+                  "your desktop instead."),
     "unavailable": ("History couldn’t be loaded", ""),
 }
 

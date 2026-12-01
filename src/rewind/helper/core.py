@@ -313,8 +313,8 @@ def _close_fds_except(keep: set[int]) -> None:
         low = max(low, fd + 1)
 
 
-def _open_in_child(root_fd: int, rel_home: str, caller: Caller) -> int:
-    """Open the caller's snapshot home with the caller's file permissions.
+def _run_as_caller(caller: Caller, keep: set[int], work) -> tuple[bytes, int | None]:
+    """Run ``work()`` in a child that has the caller's filesystem identity.
 
     The child switches only its filesystem identity (setfsuid/setfsgid) and
     supplementary groups, so every permission check is made as the caller,
@@ -322,6 +322,9 @@ def _open_in_child(root_fd: int, rel_home: str, caller: Caller) -> int:
     Its real and effective IDs stay root, so the caller cannot signal it
     (stop it, or crash it for a core dump). The parent still gives up after
     a few seconds and kills it, so nothing can wedge the helper.
+
+    ``work`` returns (payload bytes, descriptor or None); errors come back as
+    HelperError.
     """
     parent_sock, child_sock = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
     pid = os.fork()
@@ -329,22 +332,22 @@ def _open_in_child(root_fd: int, rel_home: str, caller: Caller) -> int:
         code = 1
         try:
             parent_sock.close()
-            _close_fds_except({0, 1, 2, root_fd, child_sock.fileno()})
+            _close_fds_except({0, 1, 2, child_sock.fileno()} | keep)
             os.setgroups(list(caller.groups))
             _libc_fs.setfsgid(caller.gid)
             _libc_fs.setfsuid(caller.uid)
             if _libc_fs.setfsuid(_QUERY) != caller.uid or _libc_fs.setfsgid(_QUERY) != caller.gid:
                 raise HelperError("Internal", "failed to switch to the caller's identity")
-            fd = _open_home_as_caller(root_fd, rel_home, caller)
-            socket.send_fds(child_sock, [b"ok"], [fd])
+            payload, fd = work()
+            socket.send_fds(child_sock, [b"ok:" + payload], [fd] if fd is not None else [])
             code = 0
         except HelperError as e:
-            child_sock.sendall(f"{e.name}:{e}".encode()[:512])
+            child_sock.sendall(f"{e.name}:{e}".encode()[:4096])
         except OSError as e:
-            child_sock.sendall(f"Unavailable:{e.strerror}".encode()[:512])
+            child_sock.sendall(f"Unavailable:{e.strerror}".encode()[:4096])
         except BaseException as e:  # noqa: BLE001
             try:
-                child_sock.sendall(f"Internal:{type(e).__name__}: {e}".encode()[:512])
+                child_sock.sendall(f"Internal:{type(e).__name__}: {e}".encode()[:4096])
             except BaseException:  # noqa: BLE001
                 pass
         finally:
@@ -353,9 +356,9 @@ def _open_in_child(root_fd: int, rel_home: str, caller: Caller) -> int:
     child_sock.close()
     parent_sock.settimeout(CHILD_TIMEOUT_SECONDS)
     try:
-        msg, fds, _, _ = socket.recv_fds(parent_sock, 512, 1)
+        msg, fds, _, _ = socket.recv_fds(parent_sock, 8192, 1)
     except (TimeoutError, OSError):
-        msg, fds = b"Unavailable:timed out opening the snapshot", []
+        msg, fds = b"Unavailable:timed out", []
         try:
             os.kill(pid, signal.SIGKILL)
         except ProcessLookupError:
@@ -363,12 +366,77 @@ def _open_in_child(root_fd: int, rel_home: str, caller: Caller) -> int:
     finally:
         parent_sock.close()
         _, status = os.waitpid(pid, 0)
-    if fds and msg == b"ok" and os.waitstatus_to_exitcode(status) == 0:
-        return fds[0]
+    if msg.startswith(b"ok:") and os.waitstatus_to_exitcode(status) == 0:
+        return msg[3:], (fds[0] if fds else None)
     for fd in fds:
         os.close(fd)
     name, _, text = msg.decode(errors="replace").partition(":")
-    if name in ("NotOwner", "Unavailable", "Internal"):
-        raise HelperError(name, text or "cannot open the home folder in this snapshot")
-    raise HelperError("Internal", f"the snapshot opener exited unexpectedly "
+    if name in ("NotOwner", "Unavailable", "Internal", "Sandboxed"):
+        raise HelperError(name, text or "the request could not be completed")
+    raise HelperError("Internal", f"the helper's worker exited unexpectedly "
                                   f"(status {os.waitstatus_to_exitcode(status)})")
+
+
+def _open_in_child(root_fd: int, rel_home: str, caller: Caller) -> int:
+    """Open the caller's snapshot home with the caller's file permissions."""
+    _, fd = _run_as_caller(caller, {root_fd},
+                           lambda: (b"", _open_home_as_caller(root_fd, rel_home, caller)))
+    if fd is None:
+        raise HelperError("Internal", "no descriptor came back")
+    return fd
+
+
+# ----- refusing sandboxed callers ---------------------------------------------
+#
+# The helper must not let a deliberately restricted program (a Flatpak or
+# bwrap sandbox, firejail, Snap, a systemd-sandboxed service) read the user's
+# home history just because it can reach the system bus. All of those mark
+# their processes with "no new privileges" and/or a seccomp filter, which
+# ordinary desktop programs do not have. The caller's /proc status is read
+# with the caller's own permissions (the helper's /proc hides other users'
+# processes); if it cannot be read, the caller is refused. The process
+# handle from the bus makes sure the status belonged to the caller and not
+# to a process that later reused its PID. AppArmor/SELinux-only confinement
+# is not detected; see SECURITY.md.
+
+def sandbox_reason(status_text: str) -> str | None:
+    """Why a process looks sandboxed, from its /proc/<pid>/status, or None."""
+    fields = {}
+    for line in status_text.splitlines():
+        key, _, value = line.partition(":")
+        fields[key.strip()] = value.strip()
+    if "NoNewPrivs" not in fields or "Seccomp" not in fields:
+        return "its process status could not be checked"
+    if fields["NoNewPrivs"] != "0":
+        return "it runs with no-new-privileges"
+    if fields["Seccomp"] != "0":
+        return "it runs under a seccomp filter"
+    return None
+
+
+def _read_status(pid: int) -> bytes:
+    with open(f"/proc/{pid}/status", "rb") as f:
+        return f.read(64 * 1024)
+
+
+def check_caller_process(pid: int, pidfd: int | None, caller: Caller) -> None:
+    """Refuse callers that look sandboxed or whose process cannot be checked."""
+    if pid <= 0:
+        raise HelperError("Sandboxed", "the caller's process is unknown")
+    try:
+        if os.geteuid() == 0:
+            text, _ = _run_as_caller(caller, set(), lambda: (_read_status(pid), None))
+        else:
+            text = _read_status(pid)
+    except (HelperError, OSError):
+        raise HelperError("Sandboxed", "the calling program could not be checked") from None
+    if pidfd is not None:
+        try:  # the caller must still be alive, so its PID was not reused
+            signal.pidfd_send_signal(pidfd, 0)
+        except ProcessLookupError:
+            raise HelperError("Sandboxed", "the calling program exited") from None
+        except PermissionError:
+            pass  # alive; the helper may not signal it, which is fine
+    reason = sandbox_reason(text.decode(errors="replace"))
+    if reason:
+        raise HelperError("Sandboxed", f"Rewind can’t read history from a sandboxed program ({reason})")

@@ -252,7 +252,7 @@ def _sha256(fd: int) -> str:
 
 def _problem_kind(name: str) -> str:
     return {"NotInstalled": "nohelper", "NoConfig": "noconfig", "NoSnapshots": "noconfig",
-            "NotAuthorized": "denied"}.get(name, "unavailable")
+            "NotAuthorized": "denied", "Sandboxed": "sandboxed"}.get(name, "unavailable")
 
 
 class SampleSource:

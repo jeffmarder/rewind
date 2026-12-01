@@ -36,6 +36,24 @@ try:
         raise AssertionError("opened another user's home")
     except core.HelperError as e:
         assert e.name == "NotOwner", e.name
+    # Sandbox check through the root path: ordinary process allowed,
+    # no-new-privileges process refused.
+    import subprocess
+    import time
+    plain = subprocess.Popen(["sleep", "30"])
+    jailed = subprocess.Popen(["setpriv", "--no-new-privs", "sleep", "30"])
+    time.sleep(0.2)
+    try:
+        core.check_caller_process(plain.pid, os.pidfd_open(plain.pid), caller)
+        try:
+            core.check_caller_process(jailed.pid, os.pidfd_open(jailed.pid), caller)
+            raise AssertionError("sandboxed caller was allowed")
+        except core.HelperError as e:
+            assert e.name == "Sandboxed", e.name
+    finally:
+        for p in (plain, jailed):
+            p.kill()
+            p.wait()
     print("OK")
 finally:
     shutil.rmtree(t)
