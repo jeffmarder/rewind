@@ -68,6 +68,7 @@ class HomeSource:
         self._client = None
         self._handles: OrderedDict[int, int] = OrderedDict()
         self._home_fd: int | None = None
+        self._trash = None
 
     # -- history ----------------------------------------------------------
 
@@ -132,7 +133,32 @@ class HomeSource:
     def is_live_dir(self, parts: list[str]) -> bool:
         return self.has_dir(None, parts)
 
+    # -- restoring ----------------------------------------------------------
+
+    def _restorer(self, number: int, stamp: str):
+        from rewind.restore import Restorer
+        from rewind.trash import Trash
+        if self._trash is None:
+            self._trash = Trash()
+        return Restorer(self._snapshot_fd(number), self._base_fd(None), self.home,
+                        self._trash, stamp)
+
+    def restore(self, number: int, parts: list[str], names: list[str], policy: str,
+                stamp: str) -> dict:
+        outcomes = self._restorer(number, stamp).restore(parts, names, policy)
+        return {"outcomes": outcomes, "simulated": False}
+
+    def undo(self, steps: list) -> list[str]:
+        from rewind.restore import Restorer
+        from rewind.trash import Trash
+        if self._trash is None:
+            self._trash = Trash()
+        return Restorer(-1, self._base_fd(None), self.home, self._trash, "").undo(steps)
+
     def close(self) -> None:
+        if self._trash is not None:
+            self._trash.close()
+            self._trash = None
         for fd in self._handles.values():
             os.close(fd)
         self._handles.clear()
@@ -193,6 +219,25 @@ class SampleSource:
 
     def is_live_dir(self, parts: list[str]) -> bool:
         return self.has_dir(None, parts)
+
+    def restore(self, number: int, parts: list[str], names: list[str], policy: str,
+                stamp: str) -> dict:
+        """Simulated: reports what a restore would do and writes nothing."""
+        from rewind.restore import Outcome
+        live = {e.name for e in self.listdir(None, parts)} if self.has_dir(None, parts) else set()
+        outcomes = []
+        for n in names:
+            if n not in live:
+                outcomes.append(Outcome(n, "restored", dest=n, restored=1))
+            elif policy == "replace":
+                outcomes.append(Outcome(n, "replaced", dest=n, restored=1))
+            else:
+                stem, ext = os.path.splitext(n)
+                outcomes.append(Outcome(n, "kept-both", dest=f"{stem} ({stamp}){ext}", restored=1))
+        return {"outcomes": outcomes, "simulated": True}
+
+    def undo(self, steps: list) -> list[str]:
+        return []
 
     def close(self) -> None:
         pass

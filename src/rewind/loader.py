@@ -24,11 +24,17 @@ class Loader(QObject):
         self._pending: dict[str, tuple[int, object]] = {}
         self._cond = threading.Condition()
         self._stopping = False
+        self._serial = 0
         self._thread = threading.Thread(target=self._run, name="rewind-loader", daemon=True)
         self._thread.start()
 
-    def submit(self, kind: str, generation: int, fn) -> None:
+    def submit(self, kind: str, generation: int, fn, *, replace: bool = True) -> None:
+        """Queue work. With ``replace`` (views, listings) a newer request of the same
+        kind replaces one not yet started; without it (restores) every job runs."""
         with self._cond:
+            if not replace:
+                self._serial += 1
+                kind = f"{kind}#{self._serial}"
             self._pending[kind] = (generation, fn)
             self._cond.notify()
 
@@ -47,7 +53,8 @@ class Loader(QObject):
                     if self._stopping:
                         return
                     self._cond.wait()
-                kind = next((k for k in (*PRIORITY, "_stop") if k in self._pending))
+                kind = next((k for k in (*PRIORITY, "_stop") if k in self._pending),
+                            next(iter(self._pending)))
                 generation, fn = self._pending.pop(kind)
             if kind == "_stop":
                 fn()
@@ -57,7 +64,7 @@ class Loader(QObject):
             except Exception as e:  # noqa: BLE001 - delivered to the controller
                 result = e
             if not self._stopping:
-                self.finished.emit(kind, generation, result)
+                self.finished.emit(kind.split("#")[0], generation, result)
 
 
 class SyncLoader(QObject):
@@ -65,7 +72,7 @@ class SyncLoader(QObject):
 
     finished = Signal(str, int, object)
 
-    def submit(self, kind: str, generation: int, fn) -> None:
+    def submit(self, kind: str, generation: int, fn, *, replace: bool = True) -> None:
         try:
             result = fn()
         except Exception as e:  # noqa: BLE001

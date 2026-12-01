@@ -6,10 +6,11 @@ import QtQuick.Layouts
 Rectangle {
     id: toast
 
-    function show(message, detail, withActions) {
+    function show(message, detail, canShow, canUndo) {
         msg.text = message
         det.text = detail
-        actions.visible = withActions
+        showAction.visible = canShow
+        undoAction.visible = canUndo
         opacity = 1
         timer.restart()
     }
@@ -26,7 +27,7 @@ Rectangle {
     Accessible.role: Accessible.AlertMessage
     Accessible.name: msg.text
 
-    Timer { id: timer; interval: 7000; onTriggered: toast.hide() }
+    Timer { id: timer; interval: 9000; onTriggered: toast.hide() }
 
     RowLayout {
         id: row
@@ -52,21 +53,16 @@ Rectangle {
         }
 
         RowLayout {
-            id: actions
             spacing: 14
-            Repeater {
-                model: [qsTr("Show in Dolphin"), qsTr("Undo")]
-                delegate: Label {
-                    required property string modelData
-                    text: modelData
-                    color: Theme.toastAction
-                    font.weight: Font.DemiBold
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: toast.hide()
-                    }
-                }
+            ToastAction {
+                id: showAction
+                text: qsTr("Show in Dolphin")
+                onActivated: { app.showRestoredInFileManager(); toast.hide() }
+            }
+            ToastAction {
+                id: undoAction
+                text: qsTr("Undo")
+                onActivated: { app.undoLastRestore(); toast.hide() }
             }
         }
     }

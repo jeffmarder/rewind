@@ -61,6 +61,9 @@ class Controller(QObject):
     busyChanged = Signal()
     historyChanged = Signal()
     hiddenChanged = Signal()
+    restoringChanged = Signal()
+    restoreFinished = Signal("QVariantMap")
+    undoFinished = Signal("QVariantMap")
 
     def __init__(self, source, loader, *, now: datetime | None = None,
                  parts: list[str] | None = None, select: str | None = None,
@@ -84,6 +87,8 @@ class Controller(QObject):
         self._generation = 0
         self._busy = False
         self._view = {"state": "ok", "entries": [], "absent": _no_absent()}
+        self._restoring = 0
+        self._last_restore: dict | None = None   # {"steps", "parts", "dests"}
         self._rows = self._build_rows()
 
         self._busy_timer = QTimer(self, singleShot=True, interval=250)
@@ -111,6 +116,10 @@ class Controller(QObject):
     def _on_result(self, kind: str, generation: int, result) -> None:
         if kind == "snapshots":
             self._on_snapshots(result)
+        elif kind == "restore":
+            self._on_restored(*result) if isinstance(result, tuple) else self._on_restored(None, result)
+        elif kind == "undo":
+            self._on_undone(result)
         elif generation == self._generation:
             self._busy_timer.stop()
             if self._busy:
@@ -322,7 +331,7 @@ class Controller(QObject):
 
     @Slot(result="QVariantMap")
     def restorePlan(self) -> dict:  # noqa: N802
-        """Describe what Restore would do. Nothing is written yet."""
+        """Describe what Restore would do, so the UI can ask about conflicts first."""
         chosen = [e for e in self._visible_entries() if e["name"] in self._selection]
         conflicts = [e["name"] for e in chosen if e["existsNow"] and not e["isDir"]]
         keep_both = ""
@@ -333,6 +342,71 @@ class Controller(QObject):
                 "conflicts": conflicts, "keepBothName": keep_both,
                 "folder": self._folder_title(), "when": self._caption()}
 
+    # ----- restoring --------------------------------------------------------
+
+    restoring = Property(bool, lambda self: self._restoring > 0, notify=restoringChanged)
+
+    @Slot(str)
+    def restore(self, policy: str) -> None:
+        point = self._points[self._index]
+        names = [e["name"] for e in self._visible_entries() if e["name"] in self._selection]
+        if point.number is None or not names:
+            return
+        parts, source = list(self._parts), self._source
+        stamp = timefmt.short_stamp(point.time)
+        self._restoring += 1
+        self.restoringChanged.emit()
+        self._loader.submit(
+            "restore", 0,
+            lambda: (parts, source.restore(point.number, parts, names, policy, stamp)),
+            replace=False)
+
+    def _on_restored(self, parts, result) -> None:
+        self._restoring -= 1
+        self.restoringChanged.emit()
+        if isinstance(result, Exception):
+            self.restoreFinished.emit({"title": "Couldn’t restore", "detail": str(result),
+                                       "canUndo": False, "ok": False})
+            return
+        outcomes, simulated = result["outcomes"], result["simulated"]
+        steps = [step for o in outcomes for step in o.undo]
+        dests = [o.dest for o in outcomes if o.dest and o.status not in ("failed", "skipped")]
+        self._last_restore = {"steps": steps, "parts": parts, "dests": dests} if steps else None
+        summary = _summarise(outcomes)
+        if simulated:
+            summary["detail"] = "Sample data: no files were changed."
+        summary["canUndo"] = bool(steps) and not simulated
+        summary["canShow"] = bool(dests) and not simulated
+        self.restoreFinished.emit(summary)
+        self._request_view()  # badges and "exists now" have changed
+
+    @Slot()
+    def undoLastRestore(self) -> None:  # noqa: N802
+        if not self._last_restore:
+            return
+        steps, source = self._last_restore["steps"], self._source
+        self._last_restore = None
+        self._loader.submit("undo", 0, lambda: source.undo(steps), replace=False)
+
+    def _on_undone(self, result) -> None:
+        if isinstance(result, Exception):
+            self.undoFinished.emit({"title": "Couldn’t undo the restore", "detail": str(result)})
+        elif result:
+            self.undoFinished.emit({"title": "Partly undone", "detail": result[0]})
+        else:
+            self.undoFinished.emit({"title": "Restore undone",
+                                    "detail": "Replaced versions are back; restored copies "
+                                              "are in the Trash."})
+        self._request_view()
+
+    @Slot()
+    def showRestoredInFileManager(self) -> None:  # noqa: N802
+        if not self._last_restore:
+            return
+        folder = os.path.join(self._source.home, *self._last_restore["parts"])
+        _show_in_file_manager([os.path.join(folder, d) for d in self._last_restore["dests"]],
+                              folder)
+
     # ----- misc -------------------------------------------------------------
 
     notice = Property(str, lambda self: self._notice, constant=True)
@@ -342,6 +416,59 @@ class Controller(QObject):
     def shutdown(self) -> None:
         source = self._source
         self._loader.stop(then=source.close)
+
+
+def _summarise(outcomes) -> dict:
+    ok = [o for o in outcomes if o.status not in ("failed", "skipped")]
+    bad = [o for o in outcomes if o.status in ("failed", "skipped")]
+    partial = [o for o in ok if o.failed]
+    if len(outcomes) == 1:
+        o = outcomes[0]
+        title = {"restored": f"Restored “{o.name}”",
+                 "merged": f"Restored “{o.name}”",
+                 "kept-both": f"Restored a copy of “{o.name}”",
+                 "replaced": f"Restored “{o.name}”",
+                 "unchanged": f"“{o.name}” is already identical",
+                 "failed": f"Couldn’t restore “{o.name}”",
+                 "skipped": f"Couldn’t restore “{o.name}”"}[o.status]
+        detail = {"kept-both": f"Saved as “{o.dest}”.",
+                  "replaced": "The previous version is in the Trash.",
+                  "merged": "Merged into the existing folder; nothing was removed."}.get(o.status, "")
+        if o.status in ("failed", "skipped") or o.failed:
+            detail = o.message
+    else:
+        title = (f"Restored {len(ok)} items" if not bad
+                 else f"Restored {len(ok)} of {len(outcomes)} items")
+        notes = []
+        if n := sum(o.status == "kept-both" for o in ok):
+            notes.append(f"{n} kept alongside the current version")
+        if n := sum(o.status == "replaced" for o in ok):
+            notes.append(f"{n} replaced (previous versions in the Trash)")
+        if bad:
+            notes.append(f"“{bad[0].name}”: {bad[0].message}")
+        elif partial:
+            notes.append(partial[0].message)
+        detail = " · ".join(notes)
+    return {"title": title, "detail": detail, "ok": not bad and not partial}
+
+
+def _show_in_file_manager(paths: list[str], folder: str) -> None:
+    """Ask the file manager to show and select items (Dolphin, Nautilus, ...)."""
+    from urllib.parse import quote
+    try:
+        from jeepney import DBusAddress, new_method_call
+        from jeepney.io.blocking import open_dbus_connection
+        with open_dbus_connection(bus="SESSION") as conn:
+            addr = DBusAddress("/org/freedesktop/FileManager1", bus_name="org.freedesktop.FileManager1",
+                               interface="org.freedesktop.FileManager1")
+            conn.send(new_method_call(addr, "ShowItems", "ass",
+                                      ([f"file://{quote(p)}" for p in paths], "")))
+        return
+    except Exception:  # noqa: BLE001 - fall back to just opening the folder
+        pass
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+    QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 
 
 # ----- worker-side view computation (runs on the loader thread) ---------------

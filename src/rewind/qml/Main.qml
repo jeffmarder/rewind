@@ -26,9 +26,17 @@ ApplicationWindow {
     }
 
     function finishRestore(plan, policy) {
-        const what = plan.count === 1 ? qsTr("Restored “%1”").arg(plan.names[0])
-                                      : qsTr("Restored %1 items").arg(plan.count)
-        toast.show(what, qsTr("Prototype: no files were changed"), true)
+        app.restore(policy || "keep-both")
+    }
+
+    Connections {
+        target: app
+        function onRestoreFinished(summary) {
+            toast.show(summary.title, summary.detail, summary.canShow, summary.canUndo)
+        }
+        function onUndoFinished(summary) {
+            toast.show(summary.title, summary.detail, false, false)
+        }
     }
 
     ColumnLayout {
@@ -89,7 +97,7 @@ ApplicationWindow {
 
     Component.onCompleted: {
         if (app.notice)
-            toast.show(app.notice, "", false)
+            toast.show(app.notice, "", false, false)
         stage.focusContent()
     }
 }

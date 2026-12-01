@@ -51,9 +51,10 @@ Rectangle {
             // the user's accent colour. (`highlighted` would instead draw a
             // fake focus frame in this style.)
             Accessible.defaultButton: true
-            enabled: !app.isNow && footer.count > 0
+            enabled: !app.isNow && footer.count > 0 && !app.restoring
             icon.name: "document-revert"
-            text: footer.count === 0 ? qsTr("Restore…")
+            text: app.restoring ? qsTr("Restoring…")
+                  : footer.count === 0 ? qsTr("Restore…")
                   : footer.count === 1 ? qsTr("Restore 1 Item…")
                   : qsTr("Restore %1 Items…").arg(footer.count)
             onClicked: footer.restoreRequested()

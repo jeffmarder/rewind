@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -98,6 +99,17 @@ class SampleControllerTests(unittest.TestCase):
         self.assertEqual(c.pathSegments, ["Home", "Documents"])
         self.assertEqual(c.selection, ["Letters"])
 
+    def test_sample_restore_is_simulated(self):
+        c, _ = make(["Documents"])
+        c.timeIndex = index_of(c, TOP - timedelta(hours=2))
+        c.selectOnly("meeting-notes.md")
+        got = []
+        c.restoreFinished.connect(got.append)
+        c.restore("keep-both")
+        self.assertEqual(got[0]["title"], "Restored “meeting-notes.md”")
+        self.assertIn("no files were changed", got[0]["detail"])
+        self.assertFalse(got[0]["canUndo"])
+
     def test_timeline_has_now_last_and_groups(self):
         c, _ = make()
         rows = c.snapshots
@@ -167,6 +179,42 @@ class HomeSourceTests(unittest.TestCase):
         self.assertIn("no longer exists", self.c.absentTitle)
         self.c.followAbsentAction()
         self.assertFalse(self.c.isNow)
+
+    def _capture(self, signal):
+        got = []
+        signal.connect(got.append)
+        return got
+
+    def test_restore_writes_file_refreshes_view_and_undo_trashes_it(self):
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": os.path.join(self.tmp.name, "data")}):
+            self.c.timeIndex = 0
+            self.c.selectOnly("gone.txt")
+            done = self._capture(self.c.restoreFinished)
+            self.c.restore("keep-both")
+            self.assertEqual(done[0]["title"], "Restored “gone.txt”")
+            self.assertTrue(done[0]["canUndo"])
+            with open(os.path.join(self.fx.home, "gone.txt")) as f:
+                self.assertEqual(f.read(), "gone.txt in snapshot 1\n")
+            entry = next(e for e in self.c.entries if e["name"] == "gone.txt")
+            self.assertFalse(entry["deletedSince"])  # view refreshed
+
+            undone = self._capture(self.c.undoFinished)
+            self.c.undoLastRestore()
+            self.assertEqual(undone[0]["title"], "Restore undone")
+            self.assertFalse(os.path.exists(os.path.join(self.fx.home, "gone.txt")))
+            self.assertEqual(os.listdir(os.path.join(self.tmp.name, "data", "Trash", "files")),
+                             ["gone.txt"])
+
+    def test_restore_conflict_keeps_both_by_default(self):
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": os.path.join(self.tmp.name, "data")}):
+            self.c.timeIndex = 0
+            self.c.selectOnly("kept.txt")
+            done = self._capture(self.c.restoreFinished)
+            self.c.restore("keep-both")
+            self.assertEqual(done[0]["title"], "Restored a copy of “kept.txt”")
+            self.assertIn("Saved as", done[0]["detail"])
+            with open(os.path.join(self.fx.home, "kept.txt")) as f:
+                self.assertEqual(f.read(), "kept.txt in snapshot 1\n")  # live untouched
 
     def test_problems_are_reported_without_breaking_current_files(self):
         class Broken(FakeClient):
