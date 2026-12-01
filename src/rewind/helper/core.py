@@ -301,10 +301,16 @@ _QUERY = 0xFFFFFFFF  # setfs[ug]id(-1) changes nothing and returns the current v
 
 
 def _close_fds_except(keep: set[int]) -> None:
-    last = 2
-    for fd in sorted(keep) + [os.sysconf("SC_OPEN_MAX")]:
-        os.closerange(last + 1, fd)
-        last = fd
+    """Close every descriptor from 3 up except those in ``keep``.
+
+    Empty ranges must be skipped: os.closerange(low, high) with high < low
+    becomes close_range(low, -1), which closes everything from low upwards.
+    """
+    low = 3
+    for fd in sorted(k for k in keep if k >= 3) + [os.sysconf("SC_OPEN_MAX")]:
+        if fd > low:
+            os.closerange(low, fd)
+        low = max(low, fd + 1)
 
 
 def _open_in_child(root_fd: int, rel_home: str, caller: Caller) -> int:
@@ -336,8 +342,11 @@ def _open_in_child(root_fd: int, rel_home: str, caller: Caller) -> int:
             child_sock.sendall(f"{e.name}:{e}".encode()[:512])
         except OSError as e:
             child_sock.sendall(f"Unavailable:{e.strerror}".encode()[:512])
-        except BaseException:  # noqa: BLE001
-            pass
+        except BaseException as e:  # noqa: BLE001
+            try:
+                child_sock.sendall(f"Internal:{type(e).__name__}: {e}".encode()[:512])
+            except BaseException:  # noqa: BLE001
+                pass
         finally:
             os._exit(code)
 
@@ -359,6 +368,7 @@ def _open_in_child(root_fd: int, rel_home: str, caller: Caller) -> int:
     for fd in fds:
         os.close(fd)
     name, _, text = msg.decode(errors="replace").partition(":")
-    if name in ("NotOwner", "Unavailable"):
+    if name in ("NotOwner", "Unavailable", "Internal"):
         raise HelperError(name, text or "cannot open the home folder in this snapshot")
-    raise HelperError("Internal", "could not open the home folder in this snapshot")
+    raise HelperError("Internal", f"the snapshot opener exited unexpectedly "
+                                  f"(status {os.waitstatus_to_exitcode(status)})")

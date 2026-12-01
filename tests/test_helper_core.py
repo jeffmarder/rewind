@@ -136,6 +136,28 @@ class HelperCoreTests(unittest.TestCase):
         self.assertEqual(cm.exception.name, "NotOwner")
 
 
+class CloseFdsTests(unittest.TestCase):
+    def test_keeps_exactly_the_requested_descriptors(self):
+        import socket
+        a, b = socket.socketpair()
+        r = os.open("/", os.O_RDONLY)
+        rd, wr = os.pipe()
+        pid = os.fork()
+        if pid == 0:  # pragma: no cover - child
+            core._close_fds_except({0, 1, 2, r, b.fileno(), wr})
+            left = {int(x) for x in os.listdir("/proc/self/fd")}
+            ok = {r, b.fileno(), wr} <= left and a.fileno() not in left
+            os.write(wr, b"1" if ok else b"0")
+            os._exit(0)
+        os.close(wr)
+        os.waitpid(pid, 0)
+        self.assertEqual(os.read(rd, 1), b"1")
+        for fd in (r, rd):
+            os.close(fd)
+        a.close()
+        b.close()
+
+
 class SafeOpenTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
