@@ -47,7 +47,10 @@ Rectangle {
             onClicked: footer.doneRequested()
         }
         Button {
-            highlighted: true
+            // The style's standard "default button": Breeze draws it with
+            // the user's accent colour. (`highlighted` would instead draw a
+            // fake focus frame in this style.)
+            Accessible.defaultButton: true
             enabled: !app.isNow && footer.count > 0
             icon.name: "document-revert"
             text: footer.count === 0 ? qsTr("Restore…")

@@ -42,7 +42,7 @@ Dialog {
         Button {
             id: keepBoth
             text: qsTr("Keep Both")
-            highlighted: true
+            Accessible.defaultButton: true
             DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
             onClicked: dlg.chosen("keep-both")
         }
