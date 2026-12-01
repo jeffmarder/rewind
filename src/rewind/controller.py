@@ -83,7 +83,8 @@ class Controller(QObject):
     def __init__(self, source, loader, *, now: datetime | None = None,
                  parts: list[str] | None = None, select: str | None = None,
                  notice: str = "", special_icons: dict | None = None,
-                 motion_factor: float = 1.0, sample_mode: bool = False) -> None:
+                 motion_factor: float = 1.0, sample_mode: bool = False,
+                 sample_badge: bool | None = None) -> None:
         super().__init__()
         self._source = source
         self._loader = loader
@@ -96,6 +97,7 @@ class Controller(QObject):
         self._special = special_icons or {}
         self._motion = motion_factor
         self._sample = sample_mode
+        self._sample_badge = sample_mode if sample_badge is None else sample_badge
         self._show_hidden = False
         self._only_changes = False
         self._problem = ""
@@ -603,6 +605,7 @@ class Controller(QObject):
     notice = Property(str, lambda self: self._notice, constant=True)
     motionFactor = Property(float, lambda self: self._motion, constant=True)
     sampleMode = Property(bool, lambda self: self._sample, constant=True)
+    showSampleBadge = Property(bool, lambda self: self._sample_badge, constant=True)
 
     def shutdown(self) -> None:
         source = self._source

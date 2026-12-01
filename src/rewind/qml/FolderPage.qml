@@ -25,7 +25,10 @@ FocusScope {
     property real shadowStrength: 1
     property real faceOpacity: 1           // content fades as the card moves back
 
-    onEntriesChanged: syncCurrent()
+    // Later, not now: the grid resets its current item when its model changes,
+    // which happens after this handler; syncing first lets the focus ring
+    // drift away from the selection.
+    onEntriesChanged: Qt.callLater(syncCurrent)
 
     function focusGrid() { grid.forceActiveFocus() }
 

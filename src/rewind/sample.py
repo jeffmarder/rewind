@@ -117,7 +117,8 @@ def build(now: datetime | None = None) -> Sample:
           F("plasma-release-notes.pdf", 540, created=ago(days=1, hours=3)),
           F("archive.zip", 18000, created=ago(hours=3, minutes=20), deleted=ago(hours=1, minutes=5))),
         D("Music"),
-        F("notes.md", 7, modified=[ago(hours=2, minutes=15)]),
+        F("notes.md", 7, modified=[ago(days=9), ago(days=4, hours=3), ago(days=1, hours=5),
+                                    ago(hours=2, minutes=15)]),
         F("todo.txt", 2),
         F("old-resume.pdf", 150, deleted=ago(days=1, hours=2)),
     )

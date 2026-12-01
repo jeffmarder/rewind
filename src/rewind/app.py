@@ -186,14 +186,19 @@ def run(path: str | None, *, sample_mode: bool = False) -> int:
         threading.Thread(target=opencopy.clean_old, name="rewind-clean", daemon=True).start()
 
     parts, select, notice = resolve_start(path, src, sample_mode=sample_mode)
+    opened_on_file = bool(select)
+    # Development aids for screenshots: REWIND_SELECT=name preselects an item
+    # without opening its history; REWIND_NO_BADGE=1 hides the sample badge.
+    select = os.environ.get("REWIND_SELECT") or select
     controller = Controller(src, Loader(), now=now, parts=parts, select=select, notice=notice,
                             special_icons=special, motion_factor=_motion_factor(),
-                            sample_mode=sample_mode)
+                            sample_mode=sample_mode,
+                            sample_badge=sample_mode and os.environ.get("REWIND_NO_BADGE") != "1")
     qapp.aboutToQuit.connect(controller.shutdown)
 
     # Opened on a file (Dolphin's "View Previous Versions", or `rewind FILE`):
     # show its history once the timeline is known.
-    if select:
+    if opened_on_file and not os.environ.get("REWIND_SELECT"):
         pending = [select]
 
         def show_history() -> None:
@@ -235,6 +240,38 @@ def run(path: str | None, *, sample_mode: bool = False) -> int:
             _log_launch(sys.argv[1:], _process_age_ms())
 
     window.frameSwapped.connect(first_frame)
+
+    # Development aid: REWIND_RECORD_FLIP=dir steps through the timeline and
+    # saves timestamped frames for an animated demo (see tools/make-gif.py).
+    if rec := os.environ.get("REWIND_RECORD_FLIP"):
+        import json
+        import time
+        steps = os.environ.get("REWIND_RECORD_STEPS", "earlier,earlier,later").split(",")
+        frames: list = []
+
+        def record(step: int, until: float) -> None:
+            t = time.monotonic()
+            path = os.path.join(rec, f"frame-{len(frames):03d}.png")
+            window.grabWindow().save(path)
+            frames.append({"file": os.path.basename(path), "t": t})
+            if t < until:
+                QTimer.singleShot(25, lambda: record(step, until))
+            elif step + 1 < len(steps):
+                QTimer.singleShot(700, lambda: run_step(step + 1))
+            else:
+                QTimer.singleShot(700, finish)
+
+        def run_step(step: int) -> None:
+            getattr(controller, steps[step])()
+            record(step, time.monotonic() + 0.62)
+
+        def finish() -> None:
+            window.grabWindow().save(os.path.join(rec, f"frame-{len(frames):03d}.png"))
+            frames.append({"file": f"frame-{len(frames):03d}.png", "t": time.monotonic()})
+            with open(os.path.join(rec, "frames.json"), "w") as f:
+                json.dump(frames, f)
+            qapp.quit()
+        QTimer.singleShot(int(os.environ.get("REWIND_SCREENSHOT_DELAY", "2000")), lambda: run_step(0))
 
     # Development aid: REWIND_SCREENSHOT=out.png grabs the window and exits.
     if shot := os.environ.get("REWIND_SCREENSHOT"):

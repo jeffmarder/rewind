@@ -80,7 +80,7 @@ Rectangle {
 
         Label {
             textFormat: Text.PlainText  // names are never markup
-            visible: app.sampleMode
+            visible: app.showSampleBadge
             text: qsTr("Prototype · sample data")
             color: Theme.subtle
             font.pointSize: Qt.application.font.pointSize * 0.9
