@@ -33,7 +33,9 @@ def _file_icon(name: str) -> str:
 def _size_text(n: float) -> str:
     for unit in ("bytes", "KB", "MB", "GB", "TB"):
         if n < 1024 or unit == "TB":
-            return f"{int(n)} {unit}" if unit == "bytes" else f"{n:.1f} {unit}".replace(".0 ", " ")
+            if unit == "bytes":
+                return "1 byte" if int(n) == 1 else f"{int(n)} bytes"
+            return f"{n:.1f} {unit}".replace(".0 ", " ")
         n /= 1024
     return ""
 
@@ -65,6 +67,7 @@ class Controller(QObject):
     restoreFinished = Signal("QVariantMap")
     undoFinished = Signal("QVariantMap")
     compareReady = Signal("QVariantMap")
+    checksumsReady = Signal("QVariantMap")
     message = Signal("QVariantMap")          # a brief notice for the toast
     onlyChangesChanged = Signal()
 
@@ -128,6 +131,8 @@ class Controller(QObject):
             self._on_opened(result)
         elif kind == "compare":
             self._on_compared(result)
+        elif kind == "checksums":
+            self._on_checksums(result)
         elif generation == self._generation:
             self._busy_timer.stop()
             if self._busy:
@@ -358,9 +363,29 @@ class Controller(QObject):
         if point.number is None:
             return
         when, now = self._caption(), self._now
-        self._loader.submit("compare", 0,
-                            lambda: _format_compare(name, when, source.compare(point.number, parts, name), now),
+        stamp = timefmt.short_stamp(point.time)
+
+        def job():
+            from rewind import diffing
+            raw = source.compare(point.number, parts, name,
+                                 text_limit=diffing.TEXT_LIMIT, hash_limit=HASH_LIMIT)
+            return _format_compare(name, when, raw, now, source, point.number, parts, stamp)
+        self._loader.submit("compare", 0, job, replace=False)
+
+    @Slot(str)
+    def computeChecksums(self, name: str) -> None:  # noqa: N802
+        point, parts, source = self._points[self._index], list(self._parts), self._source
+        if point.number is None:
+            return
+        self._loader.submit("checksums", 0,
+                            lambda: {"name": name, **source.checksums(point.number, parts, name)},
                             replace=False)
+
+    def _on_checksums(self, result) -> None:
+        if isinstance(result, Exception):
+            self.message.emit({"title": "Couldn’t calculate checksums", "detail": str(result)})
+        else:
+            self.checksumsReady.emit(result)
 
     def _on_compared(self, result) -> None:
         if isinstance(result, Exception):
@@ -526,22 +551,49 @@ def _open_path(path: str) -> None:
     QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
 
-def _format_compare(name: str, when: str, raw: dict, now: datetime) -> dict:
-    import stat as st_mod
+HASH_LIMIT = 512 * 1024 * 1024   # checksums beyond this are calculated on request
+IMAGE_LIMIT = 64 * 1024 * 1024
 
-    def side(st):
+
+def _sniff_type(name: str, head: bytes):
+    from PySide6.QtCore import QByteArray
+    return _mime.mimeTypeForFileNameAndData(name, QByteArray(head))
+
+
+def _image_types() -> set:
+    from PySide6.QtGui import QImageReader
+    return {bytes(m).decode() for m in QImageReader.supportedMimeTypes()}
+
+
+def _signed_size(delta: int) -> str:
+    if delta == 0:
+        return "Same size"
+    return f"{_size_text(abs(delta))} {'larger' if delta > 0 else 'smaller'}"
+
+
+def _format_compare(name: str, when: str, raw: dict, now: datetime, source, number: int,
+                    parts: list[str], stamp: str) -> dict:
+    import stat as st_mod
+    from rewind import diffing
+
+    def side(s):
+        st = s["stat"]
         if st is None:
-            return {"exists": False, "size": "", "modified": "", "permissions": "", "kind": ""}
-        modified = datetime.fromtimestamp(st.st_mtime).astimezone()
+            return {"exists": False, "size": "", "modified": "", "permissions": "",
+                    "kind": "", "type": "", "mime": "", "sha": ""}
         kind = "Folder" if st_mod.S_ISDIR(st.st_mode) else \
             "Link" if st_mod.S_ISLNK(st.st_mode) else "File"
-        size = "" if kind == "Folder" else f"{_size_text(st.st_size)} ({st.st_size:,} bytes)"
-        return {"exists": True, "size": size, "kind": kind,
-                "modified": timefmt.caption(modified, now),
-                "permissions": st_mod.filemode(st.st_mode)}
+        mt = _sniff_type(name, s["head"]) if kind == "File" else None
+        return {"exists": True, "kind": kind,
+                "size": "" if kind == "Folder" else f"{_size_text(st.st_size)} ({st.st_size:,} bytes)",
+                "modified": timefmt.caption(datetime.fromtimestamp(st.st_mtime).astimezone(), now),
+                "permissions": st_mod.filemode(st.st_mode),
+                "type": mt.comment() if mt else kind, "mime": mt.name() if mt else "",
+                "sha": s["sha"] or ("" if kind != "File" else "not calculated")}
 
     old, cur = side(raw["old"]), side(raw["current"])
     identical = raw["identical"]
+    both = old["exists"] and cur["exists"]
     if not old["exists"]:
         verdict = "Not in this snapshot"
     elif not cur["exists"]:
@@ -552,14 +604,44 @@ def _format_compare(name: str, when: str, raw: dict, now: datetime) -> dict:
         verdict = "Contents differ"
     else:
         verdict = "Contents not compared"
+
     rows = []
-    for key, label in (("size", "Size"), ("modified", "Modified"), ("permissions", "Permissions")):
-        rows.append({"label": label, "old": old[key] or "—", "current": cur[key] or "—",
-                     "differs": old["exists"] and cur["exists"] and old[key] != cur[key]})
-    return {"name": name, "when": when, "verdict": verdict, "icon": _file_icon(name),
-            "identical": identical is True, "differs": identical is False,
+    for key, label in (("size", "Size"), ("modified", "Modified"), ("type", "Type"),
+                       ("permissions", "Permissions"), ("sha", "SHA-256")):
+        rows.append({"key": key, "label": label, "old": old[key] or "—", "current": cur[key] or "—",
+                     "differs": both and old[key] != cur[key] and key != "sha" or
+                                (key == "sha" and both and identical is False
+                                 and "not calculated" not in (old[key], cur[key]))})
+
+    summary = ""
+    if both and old["kind"] == cur["kind"] == "File":
+        summary = _signed_size(raw["current"]["stat"].st_size - raw["old"]["stat"].st_size)
+
+    diff = {"kind": "none", "reason": ""}
+    if identical is False and old["kind"] == cur["kind"] == "File":
+        a, b = diffing.decode_text(raw["old"]["data"]), diffing.decode_text(raw["current"]["data"])
+        images = _image_types()
+        if a is not None and b is not None:
+            diff = diffing.text_diff(a, b)
+        elif old["mime"] in images and cur["mime"] in images \
+                and max(raw["old"]["stat"].st_size, raw["current"]["stat"].st_size) <= IMAGE_LIMIT:
+            try:
+                from PySide6.QtCore import QUrl
+                diff = {"kind": "image",
+                        "old": QUrl.fromLocalFile(source.open_copy(number, parts, name, stamp)).toString(),
+                        "current": QUrl.fromLocalFile(raw["current_path"]).toString()}
+            except Exception as e:  # noqa: BLE001
+                diff = {"kind": "none", "reason": f"The images couldn’t be prepared: {e}"}
+        else:
+            diff = {"kind": "none", "reason": "Rewind compares text and images itself. "
+                                              "Open both versions to compare this file in its own "
+                                              "application."}
+
+    return {"name": name, "when": when, "verdict": verdict, "summary": summary,
+            "icon": _file_icon(name), "identical": identical is True, "differs": identical is False,
             "oldExists": old["exists"], "currentExists": cur["exists"],
-            "isFile": old["kind"] == "File", "rows": rows}
+            "isFile": old["kind"] == "File", "rows": rows, "diff": diff,
+            "needsChecksums": "not calculated" in (old["sha"], cur["sha"])}
 
 
 def _show_in_file_manager(paths: list[str], folder: str) -> None:

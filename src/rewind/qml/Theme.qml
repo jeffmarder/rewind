@@ -71,6 +71,15 @@ QtObject {
     readonly property color sameFill: mix(surface, breezeGreen, dark ? 0.24 : 0.13)
     readonly property color sameText: dark ? "#8fe0ad" : "#1d6e3f"
 
+    // Text differences: Breeze negative red and positive green, tinted.
+    readonly property color breezeRed: "#da4453"
+    readonly property color diffRemovedFill: mix(surface, breezeRed, dark ? 0.16 : 0.08)
+    readonly property color diffAddedFill: mix(surface, breezeGreen, dark ? 0.16 : 0.08)
+    readonly property color diffRemovedWord: mix(surface, breezeRed, dark ? 0.42 : 0.26)
+    readonly property color diffAddedWord: mix(surface, breezeGreen, dark ? 0.42 : 0.26)
+    readonly property color diffGutter: mix(surface, pal.windowText, dark ? 0.04 : 0.03)
+    readonly property color diffEmpty: mix(surface, pal.windowText, dark ? 0.06 : 0.035)
+
     // Inverted toast.
     readonly property color toastFill: dark ? "#eceff1" : "#2a2e33"
     readonly property color toastText: dark ? "#1b1e20" : "#fcfcfc"

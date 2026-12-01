@@ -146,40 +146,63 @@ class HomeSource:
         finally:
             os.close(dir_fd)
 
-    def _stat_in(self, number: int | None, parts: list[str], name: str):
+    def _open_version(self, number: int | None, parts: list[str], name: str):
+        """(stat, fd) of a regular file version, or (stat or None, -1)."""
         try:
             dir_fd = _open_parts(self._base_fd(number), parts)
         except (OSError, SnapshotGone):
             return None, -1
         try:
-            return os.stat(name, dir_fd=dir_fd, follow_symlinks=False), dir_fd
+            st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+            if not stat.S_ISREG(st.st_mode):
+                return st, -1
+            return st, safeopen.open_file(dir_fd, name)
         except OSError:
-            os.close(dir_fd)
             return None, -1
-
-    def compare(self, number: int, parts: list[str], name: str) -> dict:
-        """Metadata of both versions and whether their bytes are identical."""
-        from rewind import fsops
-        old, old_dir = self._stat_in(number, parts, name)
-        cur, cur_dir = self._stat_in(None, parts, name)
-        identical = None
-        try:
-            if old is not None and cur is not None and stat.S_ISREG(old.st_mode) \
-                    and stat.S_ISREG(cur.st_mode):
-                a = safeopen.open_file(old_dir, name)
-                try:
-                    b = safeopen.open_file(cur_dir, name)
-                    try:
-                        identical = fsops.same_contents(a, b)
-                    finally:
-                        os.close(b)
-                finally:
-                    os.close(a)
         finally:
-            for fd in (old_dir, cur_dir):
+            os.close(dir_fd)
+
+    def compare(self, number: int, parts: list[str], name: str, *,
+                text_limit: int, hash_limit: int) -> dict:
+        """Everything the compare sheet needs, read in one go on the worker thread."""
+        from rewind import fsops
+        sides = {}
+        try:
+            for key, n in (("old", number), ("current", None)):
+                st, fd = self._open_version(n, parts, name)
+                sides[key] = {"stat": st, "fd": fd, "head": b"", "data": None, "sha": None}
                 if fd >= 0:
+                    side = sides[key]
+                    side["head"] = os.pread(fd, 8192, 0)
+                    if st.st_size <= text_limit:
+                        side["data"] = os.pread(fd, st.st_size + 1, 0)
+                    if st.st_size <= hash_limit:
+                        side["sha"] = _sha256(fd)
+            old, cur = sides["old"], sides["current"]
+            identical = None
+            if old["fd"] >= 0 and cur["fd"] >= 0:
+                if old["sha"] and cur["sha"]:
+                    identical = old["sha"] == cur["sha"]
+                else:
+                    identical = fsops.same_contents(old["fd"], cur["fd"])
+            return {"old": old, "current": cur, "identical": identical,
+                    "current_path": self.live_path(parts, name)}
+        finally:
+            for side in sides.values():
+                if side["fd"] >= 0:
+                    os.close(side["fd"])
+                side.pop("fd", None)
+
+    def checksums(self, number: int, parts: list[str], name: str) -> dict:
+        out = {}
+        for key, n in (("old", number), ("current", None)):
+            _, fd = self._open_version(n, parts, name)
+            if fd >= 0:
+                try:
+                    out[key] = _sha256(fd)
+                finally:
                     os.close(fd)
-        return {"old": old, "current": cur, "identical": identical}
+        return out
 
     # -- restoring ----------------------------------------------------------
 
@@ -216,6 +239,15 @@ class HomeSource:
         if self._client is not None:
             self._client.close()
             self._client = None
+
+
+def _sha256(fd: int) -> str:
+    import hashlib
+    h, offset = hashlib.sha256(), 0
+    while chunk := os.pread(fd, 1 << 20, offset):
+        h.update(chunk)
+        offset += len(chunk)
+    return h.hexdigest()
 
 
 def _problem_kind(name: str) -> str:
@@ -274,23 +306,42 @@ class SampleSource:
     def open_copy(self, number: int, parts: list[str], name: str, stamp: str) -> str:
         raise SourceProblem("sample", "Sample files can’t be opened")
 
-    def compare(self, number: int, parts: list[str], name: str) -> dict:
-        def find(n):
-            try:
-                return next((e for e in self.listdir(n, parts) if e.name == name), None)
-            except OSError:
-                return None
+    def compare(self, number: int, parts: list[str], name: str, *,
+                text_limit: int, hash_limit: int) -> dict:
+        from rewind.sample import text_for
 
-        def fake_stat(e):
-            if e is None:
-                return None
+        def side(n):
+            node = None
+            try:
+                node, t = self._node(n, parts)
+                node = node.children.get(name)
+                node = node if node is not None and node.exists_at(t) else None
+            except OSError:
+                pass
+            if node is None:
+                return {"stat": None, "head": b"", "data": None, "sha": None}
+            e = next(e for e in self.listdir(n, parts) if e.name == name)
             mode = (stat.S_IFDIR | 0o755) if e.is_dir else (stat.S_IFREG | 0o644)
-            return os.stat_result((mode, 0, 0, 1, os.getuid(), os.getgid(), e.size,
-                                   int(e.mtime), int(e.mtime), int(e.mtime)))
-        old, cur = find(number), find(None)
-        identical = None if old is None or cur is None or old.is_dir else \
-            (old.size == cur.size and int(old.mtime) == int(cur.mtime))
-        return {"old": fake_stat(old), "current": fake_stat(cur), "identical": identical}
+            st = os.stat_result((mode, 0, 0, 1, os.getuid(), os.getgid(), e.size,
+                                 int(e.mtime), int(e.mtime), int(e.mtime)))
+            data = None
+            if not e.is_dir:
+                # Text files get sample text; others get stand-in binary bytes
+                # (a NUL byte keeps them out of the text diff).
+                data = text_for(node, t) or f"\0{name}@{int(e.mtime)}".encode()
+            import hashlib
+            return {"stat": st, "head": (data or b"")[:8192], "data": data,
+                    "sha": hashlib.sha256(data).hexdigest() if data is not None else None}
+
+        old, cur = side(number), side(None)
+        identical = None
+        if old["stat"] is not None and cur["stat"] is not None and old["data"] is not None:
+            identical = old["data"] == cur["data"]
+        return {"old": old, "current": cur, "identical": identical,
+                "current_path": self.live_path(parts, name)}
+
+    def checksums(self, number: int, parts: list[str], name: str) -> dict:
+        return {}
 
     def restore(self, number: int, parts: list[str], names: list[str], policy: str,
                 stamp: str) -> dict:

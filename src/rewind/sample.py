@@ -124,3 +124,30 @@ def build(now: datetime | None = None) -> Sample:
         for t in _schedule(now)
     ]
     return Sample(now=now, snapshots=snapshots, root=root)
+
+
+_TEXT_SUFFIXES = (".md", ".txt", ".toml", ".html", ".css", ".csv", ".py")
+
+
+def text_for(node: Node, t: datetime) -> bytes | None:
+    """Deterministic sample text for a file at time ``t``; None for non-text files.
+
+    Each recorded modification up to ``t`` revises one line and adds another,
+    so the diff viewer has something realistic to show.
+    """
+    if node.is_dir or not node.name.endswith(_TEXT_SUFFIXES):
+        return None
+    seed = zlib.crc32(node.name.encode())
+    topics = ["Review the quarterly numbers with Sam", "Book the venue for March",
+              "Send the draft to the printer", "Renew the domain before it lapses",
+              "Ask about the new backup schedule", "Water the plants on Friday",
+              "Move the meeting to Thursday", "Check the invoice from October",
+              "Update the README with install steps", "Call the bank about the card"]
+    lines = [f"# {node.name}", ""]
+    lines += [f"- {topics[(seed + i) % len(topics)]}" for i in range(7)]
+    lines += ["", "Notes", "", "Everything else stays as it was last week."]
+    for k, m in enumerate(sorted(m for m in node.modified if m <= t)):
+        i = 2 + (seed + k) % 7
+        lines[i] = lines[i] + " (done)"
+        lines.insert(9 + k, f"- Follow-up {k + 1}: {topics[(seed + 3 * k + 5) % len(topics)].lower()}")
+    return ("\n".join(lines) + "\n").encode()

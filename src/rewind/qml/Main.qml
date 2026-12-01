@@ -41,8 +41,10 @@ ApplicationWindow {
             toast.show(note.title, note.detail, false, false)
         }
         function onCompareReady(data) {
-            compareSheet.data = data
-            compareSheet.open()
+            compareSheet.show(data)
+        }
+        function onChecksumsReady(result) {
+            compareSheet.setChecksums(result)
         }
     }
 

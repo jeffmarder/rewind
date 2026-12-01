@@ -234,6 +234,69 @@ class HomeSourceTests(unittest.TestCase):
         self.assertEqual(got[1]["verdict"], "Deleted since this snapshot")
         self.assertFalse(got[1]["currentExists"])
 
+    def test_compare_shows_a_text_diff_for_text_files(self):
+        self.c.timeIndex = 0
+        got = self._capture(self.c.compareReady)
+        self.c.compare("kept.txt")
+        diff = got[0]["diff"]
+        self.assertEqual(diff["kind"], "text")
+        self.assertEqual(diff["added"], 0)
+        self.assertEqual(diff["removed"], 1)  # the older version had one more line
+        self.assertIn("text", next(r for r in got[0]["rows"] if r["key"] == "type")["old"].lower())
+
+    def _put_both(self, name, old: bytes, new: bytes):
+        snap = os.path.join(self.fx.subvol, ".snapshots", "1", "snapshot", self.fx.user, name)
+        for path, data in ((snap, old), (os.path.join(self.fx.home, name), new)):
+            with open(path, "wb") as f:
+                f.write(data)
+
+    def test_compare_images_side_by_side(self):
+        from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+        from PySide6.QtGui import QColor, QImage
+
+        def png(color):
+            img = QImage(4, 4, QImage.Format.Format_RGB32)
+            img.fill(QColor(color))
+            buf = QBuffer()
+            buf.open(QIODevice.OpenModeFlag.WriteOnly)
+            img.save(buf, "PNG")
+            return bytes(buf.data())
+        self._put_both("photo.png", png("red"), png("blue"))
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": os.path.join(self.tmp.name, "cache")}):
+            self.c.timeIndex = 0
+            got = self._capture(self.c.compareReady)
+            self.c.compare("photo.png")
+        diff = got[0]["diff"]
+        self.assertEqual(diff["kind"], "image")
+        self.assertTrue(diff["old"].startswith("file://"))
+        self.assertTrue(diff["current"].endswith("/photo.png"))
+
+    def test_compare_binary_gets_summary_and_checksums(self):
+        self._put_both("setup.bin", b"\x00\x01binary-one", b"\x00\x01binary-two!")
+        self.c.timeIndex = 0
+        got = self._capture(self.c.compareReady)
+        self.c.compare("setup.bin")
+        data = got[0]
+        self.assertEqual(data["diff"]["kind"], "none")
+        self.assertIn("Open both", data["diff"]["reason"])
+        self.assertEqual(data["summary"], "1 byte larger")
+        sha = next(r for r in data["rows"] if r["key"] == "sha")
+        self.assertEqual(len(sha["old"]), 64)
+        self.assertTrue(sha["differs"])
+        self.assertFalse(data["needsChecksums"])
+
+    def test_large_files_get_checksums_on_request(self):
+        self._put_both("big.iso", b"\x00" * 2048, b"\x00" * 2049)
+        with mock.patch("rewind.controller.HASH_LIMIT", 1024):
+            self.c.timeIndex = 0
+            got = self._capture(self.c.compareReady)
+            self.c.compare("big.iso")
+            self.assertTrue(got[0]["needsChecksums"])
+            sums = self._capture(self.c.checksumsReady)
+            self.c.computeChecksums("big.iso")
+        self.assertEqual(len(sums[0]["old"]), 64)
+        self.assertNotEqual(sums[0]["old"], sums[0]["current"])
+
     def test_compare_identical_file(self):
         same = os.path.join(self.fx.home, "same.txt")
         snap_same = os.path.join(self.fx.subvol, ".snapshots", "1", "snapshot", self.fx.user, "same.txt")
