@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=local.rewind.Helper1
+Exec=/usr/lib/rewind/rewind-helper
+User=root
+SystemdService=rewind-helper.service

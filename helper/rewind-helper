@@ -1,0 +1,11 @@
+#!/usr/bin/python3 -IB
+# Rewind privileged helper launcher. Installed root-owned in /usr/lib/rewind/
+# and started by the system bus. It loads code only from the root-owned copy
+# next to it, never from the user's environment or a source checkout.
+import sys
+
+sys.path.insert(0, "/usr/lib/rewind/python")
+
+from rewind.helper.service import main  # noqa: E402
+
+sys.exit(main())

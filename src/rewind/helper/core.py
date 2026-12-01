@@ -1,0 +1,260 @@
+"""Snapshot discovery and the home-directory handoff, independent of D-Bus.
+
+Security model (see the design notes, "Permission model"):
+
+* Everything the helper acts on comes from root-owned configuration and the
+  caller's identity as reported by the bus: the Snapper config is chosen by
+  the caller's home directory from passwd, never from arguments. The only
+  caller-supplied value is a snapshot number, validated as a positive integer.
+* Root is used only to get past ``<subvolume>/.snapshots`` (mode 0750 root),
+  opening each path component with O_NOFOLLOW.
+* The caller's home inside the snapshot is opened by a child process that has
+  fully switched to the caller's uid, gid and groups, using openat2 with
+  RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS. The kernel therefore applies the
+  caller's own permissions as they stood when the snapshot was taken. The
+  result must be a directory owned by the caller.
+* The helper never reads file contents for the caller and only returns one
+  read-only directory descriptor per request.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import os
+import pwd
+import re
+import socket
+import stat
+import struct
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from rewind import safeopen
+
+CONFIG_DIR = "/etc/snapper/configs"
+_CONFIG_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
+_LINE = re.compile(r'^([A-Z_]+)="(.*)"\s*$')
+
+BTRFS_IOC_SUBVOL_GETFLAGS = 0x80089419  # _IOR(0x94, 25, __u64)
+BTRFS_SUBVOL_RDONLY = 1 << 1
+
+
+class HelperError(Exception):
+    """An error reported to the caller; ``name`` becomes the D-Bus error suffix."""
+
+    def __init__(self, name: str, message: str) -> None:
+        super().__init__(message)
+        self.name = name
+
+
+@dataclass(frozen=True)
+class Config:
+    name: str
+    subvolume: str
+
+
+@dataclass(frozen=True)
+class Caller:
+    uid: int
+    gid: int
+    groups: tuple[int, ...]
+    home: str
+
+    @classmethod
+    def from_uid(cls, uid: int) -> "Caller":
+        try:
+            pw = pwd.getpwuid(uid)
+        except KeyError:
+            raise HelperError("UnknownUser", f"no account for uid {uid}") from None
+        return cls(uid, pw.pw_gid, tuple(os.getgrouplist(pw.pw_name, pw.pw_gid)),
+                   os.path.normpath(pw.pw_dir))
+
+
+def read_configs(config_dir: str = CONFIG_DIR) -> list[Config]:
+    configs = []
+    try:
+        names = sorted(os.listdir(config_dir))
+    except FileNotFoundError:
+        return []
+    for name in names:
+        if not _CONFIG_NAME.match(name):
+            continue
+        values = {}
+        try:
+            with open(os.path.join(config_dir, name), encoding="utf-8") as f:
+                for line in f:
+                    m = _LINE.match(line)
+                    if m:
+                        values[m.group(1)] = m.group(2)
+        except (OSError, UnicodeDecodeError):
+            continue
+        sub = values.get("SUBVOLUME", "")
+        if values.get("FSTYPE", "btrfs") == "btrfs" and sub.startswith("/"):
+            configs.append(Config(name, os.path.normpath(sub)))
+    return configs
+
+
+def config_for_home(home: str, configs: list[Config]) -> Config:
+    """The most specific config whose subvolume contains ``home``.
+
+    The home directory must be on that same subvolume (same st_dev); a root
+    config does not count for a home that lives on its own subvolume.
+    """
+    def covers(c: Config) -> bool:
+        return home == c.subvolume or home.startswith(c.subvolume.rstrip("/") + "/")
+
+    try:
+        home_dev = os.stat(home).st_dev
+    except OSError:
+        raise HelperError("NoHome", f"home directory {home} is not accessible") from None
+    for c in sorted(filter(covers, configs), key=lambda c: len(c.subvolume), reverse=True):
+        try:
+            if os.stat(c.subvolume).st_dev == home_dev:
+                return c
+        except OSError:
+            continue
+        break  # the most specific covering config is on another subvolume
+    raise HelperError("NoConfig", "no Snapper configuration covers your home folder")
+
+
+def _open_snapshots_dir(config: Config) -> int:
+    path = os.path.join(config.subvolume, ".snapshots")
+    try:
+        return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError as e:
+        raise HelperError("NoSnapshots", f"cannot open {path}: {e.strerror}") from None
+
+
+def _parse_date(text: str) -> int | None:
+    try:
+        dt = datetime.strptime(text.strip(), "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+    return int(dt.replace(tzinfo=timezone.utc).timestamp())  # Snapper writes UTC
+
+
+def list_snapshots(config: Config) -> list[tuple[int, int]]:
+    """(number, unix time) for each readable snapshot, oldest first."""
+    snaps_fd = _open_snapshots_dir(config)
+    try:
+        result = []
+        for entry in os.listdir(snaps_fd):
+            if not entry.isdigit() or entry.startswith("0"):
+                continue
+            try:
+                info_fd = os.open(f"{entry}/info.xml", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                  dir_fd=snaps_fd)
+                with os.fdopen(info_fd, "rb") as f:
+                    root = ET.fromstring(f.read(64 * 1024))
+                os.stat(f"{entry}/snapshot", dir_fd=snaps_fd, follow_symlinks=False)
+            except (OSError, ET.ParseError):
+                continue
+            when = _parse_date(root.findtext("date") or "")
+            if when is not None:
+                result.append((int(entry), when))
+        return sorted(result)
+    finally:
+        os.close(snaps_fd)
+
+
+def _open_snapshot_root(config: Config, number: int) -> int:
+    if not isinstance(number, int) or number <= 0:
+        raise HelperError("NoSuchSnapshot", f"invalid snapshot number {number!r}")
+    snaps_fd = _open_snapshots_dir(config)
+    try:
+        n_fd = os.open(str(number), os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                       dir_fd=snaps_fd)
+    except OSError:
+        raise HelperError("NoSuchSnapshot", f"snapshot {number} does not exist") from None
+    finally:
+        os.close(snaps_fd)
+    try:
+        return os.open("snapshot", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                       dir_fd=n_fd)
+    except OSError:
+        raise HelperError("NoSuchSnapshot", f"snapshot {number} has no contents") from None
+    finally:
+        os.close(n_fd)
+
+
+def _is_read_only_subvolume(fd: int) -> bool:
+    buf = bytearray(8)
+    try:
+        fcntl.ioctl(fd, BTRFS_IOC_SUBVOL_GETFLAGS, buf)
+    except OSError:
+        return False
+    return bool(struct.unpack("=Q", buf)[0] & BTRFS_SUBVOL_RDONLY)
+
+
+def _open_home_as_caller(root_fd: int, rel_home: str, caller: Caller) -> int:
+    try:
+        fd = safeopen.open_dir(root_fd, rel_home)
+    except PermissionError:
+        raise HelperError("NotOwner", "you could not read this folder at that time") from None
+    except OSError as e:
+        raise HelperError("Unavailable", f"cannot open the home folder: {e.strerror}") from None
+    st = os.fstat(fd)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != caller.uid:
+        os.close(fd)
+        raise HelperError("NotOwner", "the home folder in this snapshot does not belong to you")
+    return fd
+
+
+def open_home(config: Config, number: int, caller: Caller, *,
+              require_read_only: bool = True) -> int:
+    """Return a read-only descriptor for the caller's home inside snapshot ``number``."""
+    rel_home = os.path.relpath(caller.home, config.subvolume)
+    if rel_home.startswith(".."):
+        raise HelperError("NoConfig", "home folder is outside the configured subvolume")
+
+    root_fd = _open_snapshot_root(config, number)
+    try:
+        if require_read_only and not _is_read_only_subvolume(root_fd):
+            raise HelperError("NotReadOnly", f"snapshot {number} is not read-only")
+        if os.geteuid() != 0:
+            # Unprivileged (tests, or direct access already granted): open as ourselves.
+            return _open_home_as_caller(root_fd, rel_home, caller)
+        return _open_in_child(root_fd, rel_home, caller)
+    finally:
+        os.close(root_fd)
+
+
+def _open_in_child(root_fd: int, rel_home: str, caller: Caller) -> int:
+    parent_sock, child_sock = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    pid = os.fork()
+    if pid == 0:  # child: drop to the caller completely, open, send the fd back
+        code = 1
+        try:
+            parent_sock.close()
+            os.setgroups(list(caller.groups))
+            os.setresgid(caller.gid, caller.gid, caller.gid)
+            os.setresuid(caller.uid, caller.uid, caller.uid)
+            if os.getresuid() != (caller.uid,) * 3 or os.geteuid() == 0:
+                raise HelperError("Internal", "failed to drop privileges")
+            fd = _open_home_as_caller(root_fd, rel_home, caller)
+            socket.send_fds(child_sock, [b"ok"], [fd])
+            code = 0
+        except HelperError as e:
+            child_sock.sendall(f"{e.name}:{e}".encode()[:512])
+        except OSError as e:
+            child_sock.sendall(f"Unavailable:{e.strerror}".encode()[:512])
+        except BaseException:  # noqa: BLE001
+            pass
+        finally:
+            os._exit(code)
+
+    child_sock.close()
+    try:
+        msg, fds, _, _ = socket.recv_fds(parent_sock, 512, 1)
+    finally:
+        parent_sock.close()
+        _, status = os.waitpid(pid, 0)
+    if fds and msg == b"ok" and os.waitstatus_to_exitcode(status) == 0:
+        return fds[0]
+    for fd in fds:
+        os.close(fd)
+    name, _, text = msg.decode(errors="replace").partition(":")
+    if name in ("NotOwner", "Unavailable"):
+        raise HelperError(name, text or "cannot open the home folder in this snapshot")
+    raise HelperError("Internal", "could not open the home folder in this snapshot")

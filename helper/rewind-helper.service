@@ -1,0 +1,33 @@
+[Unit]
+Description=Rewind home snapshot access helper
+Documentation=file:///usr/share/doc/rewind/README.md
+
+[Service]
+Type=dbus
+BusName=local.rewind.Helper1
+ExecStart=/usr/lib/rewind/rewind-helper
+
+# Started on demand by the system bus; exits after a short idle period.
+# It only needs to traverse root-owned snapshot directories and drop to the
+# caller's identity in a child process.
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077
