@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Application state exposed to QML: selected time, folder, entries, selection.
 
 Folder contents come from a source (rewind.source) and are loaded by a

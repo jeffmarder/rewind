@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Side-by-side text differences for the compare sheet (standard library only).
 
 Rewind deliberately has one content diff: text. A file counts as text by its

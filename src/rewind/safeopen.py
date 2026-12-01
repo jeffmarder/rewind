@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Descriptor-relative opens that cannot escape their starting directory.
 
 Wraps Linux openat2(2) with RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS so a path

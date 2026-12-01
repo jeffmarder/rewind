@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Human-readable timestamps for the timeline and caption.
 
 All inputs are timezone-aware local datetimes. Snapper records UTC; convert

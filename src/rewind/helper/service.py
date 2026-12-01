@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """System D-Bus front end for the helper.
 
 Methods (interface ``local.rewind.Helper1``):

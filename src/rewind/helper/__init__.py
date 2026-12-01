@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Privileged helper: hands the caller a read-only view of their own home in a snapshot.
 
 This package runs as root, activated on demand over the system D-Bus. It

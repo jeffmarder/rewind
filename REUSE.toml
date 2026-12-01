@@ -1,0 +1,6 @@
+version = 1
+
+[[annotations]]
+path = ["README.md", "SECURITY.md", "src/rewind/qml/qmldir"]
+SPDX-FileCopyrightText = "2026 Jeff Marder"
+SPDX-License-Identifier = "GPL-3.0-or-later"

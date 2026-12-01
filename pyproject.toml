@@ -1,5 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +10,8 @@ name = "rewind"  # provisional; see "Open questions" in the design notes
 version = "0.0.1"
 description = "Browse and restore earlier versions of your files from Btrfs/Snapper home snapshots."
 readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 # PySide6 is deliberately not listed: install it from your distribution
 # (Arch: pyside6). PyPI wheels bundle their own Qt and cannot load the

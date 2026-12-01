@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The user's home Trash (freedesktop.org Trash specification 1.0).
 
 Rewind moves things to the Trash instead of deleting them, so a Replace or

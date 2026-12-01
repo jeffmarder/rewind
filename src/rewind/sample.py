@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Sample snapshot history for the visual prototype.
 
 The schedule mirrors a default Snapper timeline (10 hourly, 7 daily and a few

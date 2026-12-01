@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Exercise the helper's root code path inside a user namespace.
 
 Run by tests/test_helper_privileged.py under `unshare --map-auto

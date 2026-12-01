@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import QtQuick
 
 // An icon from the desktop icon theme. `name` may list fallbacks: "a|b|c".

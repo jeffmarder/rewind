@@ -1,4 +1,7 @@
 #!/usr/bin/python3 -IB
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Rewind privileged helper launcher. Installed root-owned in /usr/lib/rewind/
 # and started by the system bus. It loads code only from the root-owned copy
 # next to it, never from the user's environment or a source checkout.

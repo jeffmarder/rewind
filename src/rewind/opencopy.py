@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Read-only copies of historical files that other applications can open.
 
 The snapshot view only exists inside Rewind's process, so an older version is

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Where folder contents come from: real snapshots, or the built-in sample.
 
 A source lists one folder of the user's home at one point in time. ``None``

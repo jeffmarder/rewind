@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """End-to-end helper request path on the session bus, unprivileged.
 
 Exercises D-Bus message handling, error replies and file-descriptor passing

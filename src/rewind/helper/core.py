@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Snapshot discovery and the home-directory handoff, independent of D-Bus.
 
 Security model (see the design notes, "Permission model"):

@@ -45,3 +45,8 @@ helper guarantees, and how to report problems.
 ```sh
 PYTHONPATH=src:tests QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests
 ```
+
+## License
+
+Rewind is free software, released under the GNU General Public License,
+version 3 or (at your option) any later version. See [LICENSE](LICENSE).

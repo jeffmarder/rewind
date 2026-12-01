@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Runs source work off the UI thread; only the newest request of each kind matters.
 
 Scrubbing quickly through the timeline submits many view requests; requests

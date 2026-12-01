@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The helper's root path (fork, setfsuid, openat2, fd handoff) in a user namespace."""
 
 import os

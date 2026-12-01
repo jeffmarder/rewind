@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Client for the privileged helper (no Qt; safe to use from worker threads)."""
 
 from __future__ import annotations

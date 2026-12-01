@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Put items from a snapshot back into the live home folder. Runs as the user.
 
 Rules (see the design notes, "Restore behaviour" and "Restoration and safety"):
