@@ -1,33 +1,50 @@
 import QtQuick
 import QtQuick.Controls
 
-// The stage: a fixed stack of receding layers behind the active surface.
-// Moving earlier, the current surface passes the viewer and the older one
-// rises out of the stack; moving later, the reverse.
+// The stage: a deck with one card per snapshot. Older snapshots stack behind
+// the current card, smaller, higher and tilted back in perspective; newer
+// ones have flipped down out of view toward the viewer. Moving earlier flips
+// the front card down and brings the next one forward; moving later flips a
+// card back up into place.
+//
+// Every card's pose comes from one animated value, `position`, so scrubbing
+// quickly flows through the deck instead of queueing separate animations.
+// Only cards near the front are visible, and only snapshots whose contents
+// have been loaded show them; the rest are plain card faces.
 Item {
     id: root
 
-    property int lastTime: app.timeIndex
-    property string lastKey: app.folderKey
-    property string mode: "fade"   // "back" (earlier), "forward" (later), "fade" (folder change)
-
-    readonly property int layers: 3
-    readonly property real layerStep: 16
+    readonly property real layerStep: 20          // vertical offset per card behind
+    readonly property int visibleBehind: 3
     readonly property real cardWidth: Math.min(width - 112, 900)
-    readonly property real cardTop: 40 + layers * layerStep
+    readonly property real cardTop: 40 + visibleBehind * layerStep
     readonly property real captionSpace: 84
 
-    function focusContent() {
-        if (stack.currentItem)
-            stack.currentItem.focusGrid()
+    // Deck position in timeline indexes; follows app.timeIndex with easing.
+    property bool animate: false
+    property real position: app.timeIndex
+    Behavior on position {
+        enabled: root.animate && Theme.motion > 0
+        // Eases in and out, and keeps its speed when retargeted, so holding
+        // a key flows through the deck rather than restarting each step.
+        SmoothedAnimation { duration: Theme.ms(560); velocity: -1; reversingMode: SmoothedAnimation.Eased }
     }
 
-    function rebuild(operation) {
-        const props = {
+    // Loaded folder contents, keyed by snapshot number (0 = now). A few are
+    // kept so cards flipping past still show what they showed.
+    property var contents: ({})
+    property string contentsKey: app.folderKey
+    property var recent: []
+    property bool keepFocus: false
+
+    function capture() {
+        const row = app.snapshots[app.timeIndex]
+        if (!row)
+            return
+        const c = Object.assign({}, contents)
+        c[row.number] = {
             entries: app.entries,
             folderState: app.folderState,
-            title: app.folderTitle,
-            titleIcon: app.folderIcon,
             itemCountText: app.itemCountText,
             absentTitle: app.absentTitle,
             absentDetail: app.absentDetail,
@@ -35,13 +52,21 @@ Item {
             absentIcon: app.absentIcon,
             isNow: app.isNow
         }
-        const hadFocus = stack.currentItem && stack.currentItem.activeFocus
-        if (stack.depth === 0)
-            stack.push(page, props, StackView.Immediate)
-        else
-            stack.replaceCurrentItem(page, props, operation)
-        if (hadFocus || stack.depth === 1 && !Window.activeFocusItem)
-            focusContent()
+        const r = recent.filter(n => n !== row.number)
+        r.push(row.number)
+        while (r.length > 4)
+            delete c[r.shift()]
+        recent = r
+        contents = c
+    }
+
+    function frontCard() {
+        return deck.itemAt(app.timeIndex)
+    }
+    function focusContent() {
+        const card = frontCard()
+        if (card)
+            card.focusGrid()
     }
 
     Rectangle {
@@ -61,68 +86,73 @@ Item {
     }
 
     Repeater {
-        model: root.layers
-        delegate: Rectangle {
+        id: deck
+        model: app.snapshots
+
+        delegate: Item {
+            id: card
             required property int index
-            readonly property int depth: root.layers - index    // farthest first
-            width: cardArea.width * (1 - 0.055 * depth)
+            required property var modelData
+
+            // > 0: behind the front card; 0: front; < 0: flipped toward the viewer.
+            readonly property real depth: root.position - index
+            readonly property real behind: Math.max(0, depth)
+            readonly property real ahead: Math.min(1, Math.max(0, -depth))
+            readonly property bool isFront: index === app.timeIndex
+            readonly property var content: root.contents[modelData.number]
+
+            function focusGrid() { page.focusGrid() }
+
+            visible: depth > -1 && depth < root.visibleBehind + 1
+            x: cardArea.x
+            width: cardArea.width
             height: cardArea.height
-            x: cardArea.x + (cardArea.width - width) / 2
-            y: cardArea.y - root.layerStep * depth
-            radius: Theme.radius
-            color: Theme.ghost(depth)
-            border.color: Theme.ghostBorder(depth)
-        }
-    }
+            y: cardArea.y - root.layerStep * Math.min(behind, root.visibleBehind + 1) + ahead * 70
+            z: 1000 - depth * 10
+            opacity: depth > root.visibleBehind ? root.visibleBehind + 1 - depth : 1 - ahead
+            scale: 1 - 0.055 * Math.min(behind, root.visibleBehind + 1)
+            transformOrigin: Item.Top
 
-    StackView {
-        id: stack
-        x: cardArea.x
-        y: cardArea.y
-        width: cardArea.width
-        height: cardArea.height
+            // Behind: tilted back around the top edge, so each card's visible
+            // strip stays put while its body recedes. Ahead: flipping down
+            // toward the viewer around the bottom edge. Both angles are 0 at
+            // the front, so switching pivots never jumps. Rotation around X
+            // is drawn with perspective.
+            transform: Rotation {
+                origin.x: card.width / 2
+                origin.y: card.ahead > 0 ? card.height : 0
+                axis { x: 1; y: 0; z: 0 }
+                angle: card.ahead > 0 ? -75 * card.ahead : -10 * Math.min(card.behind, 1)
+            }
 
-        replaceEnter: Transition {
-            ParallelAnimation {
-                NumberAnimation {
-                    property: "opacity"; from: 0; to: 1
-                    duration: Theme.ms(root.mode === "fade" ? 160 : 340); easing.type: Easing.OutCubic
-                }
-                NumberAnimation {
-                    property: "scale"; to: 1
-                    from: root.mode === "back" ? 0.94 : root.mode === "forward" ? 1.05 : 1
-                    duration: Theme.ms(340); easing.type: Easing.OutCubic
-                }
-                NumberAnimation {
-                    property: "y"; to: 0
-                    from: root.mode === "back" ? -root.layerStep * 2 : root.mode === "forward" ? 22 : 0
-                    duration: Theme.ms(340); easing.type: Easing.OutCubic
-                }
+            FolderPage {
+                id: page
+                anchors.fill: parent
+                enabled: card.isFront
+                isFront: card.isFront && Math.abs(card.depth) < 0.5
+                shadowStrength: 1 - Math.min(card.behind, 2) * 0.35
+                faceOpacity: 1 - Math.min(card.behind * 1.6, 1)
+                title: app.folderTitle
+                titleIcon: app.folderIcon
+                entries: card.content ? card.content.entries : []
+                folderState: card.content ? card.content.folderState : "loading"
+                itemCountText: card.content ? card.content.itemCountText : ""
+                absentTitle: card.content ? card.content.absentTitle : ""
+                absentDetail: card.content ? card.content.absentDetail : ""
+                absentAction: card.content ? card.content.absentAction : ""
+                absentIcon: card.content ? card.content.absentIcon : "view-history"
+                isNow: card.modelData.isNow
+            }
+
+            // Depth haze: cards further back recede into the stage colour.
+            Rectangle {
+                anchors.fill: parent
+                radius: Theme.radius
+                color: Theme.stageTop
+                opacity: Math.min(card.behind, root.visibleBehind) * (Theme.dark ? 0.22 : 0.17)
+                visible: opacity > 0
             }
         }
-        replaceExit: Transition {
-            ParallelAnimation {
-                NumberAnimation {
-                    property: "opacity"; from: 1; to: 0
-                    duration: Theme.ms(root.mode === "fade" ? 120 : 260); easing.type: Easing.InCubic
-                }
-                NumberAnimation {
-                    property: "scale"; from: 1
-                    to: root.mode === "back" ? 1.05 : root.mode === "forward" ? 0.94 : 1
-                    duration: Theme.ms(260); easing.type: Easing.InCubic
-                }
-                NumberAnimation {
-                    property: "y"; from: 0
-                    to: root.mode === "back" ? 22 : root.mode === "forward" ? -root.layerStep * 2 : 0
-                    duration: Theme.ms(260); easing.type: Easing.InCubic
-                }
-            }
-        }
-    }
-
-    Component {
-        id: page
-        FolderPage {}
     }
 
     Row {
@@ -149,16 +179,29 @@ Item {
 
     Connections {
         target: app
+        function onTimeChanged() {
+            const focusItem = root.Window.activeFocusItem
+            root.keepFocus = !focusItem || focusItem.objectName !== "timeline"
+        }
+        function onSnapshotsChanged() {
+            // The timeline was replaced (startup): jump, don't fly through it.
+            root.animate = false
+            Qt.callLater(() => { root.animate = true })
+        }
         function onContentChanged() {
-            if (app.folderKey !== root.lastKey || app.timeIndex === root.lastTime)
-                root.mode = "fade"      // folder change, or a refresh such as hidden files
-            else
-                root.mode = app.timeIndex < root.lastTime ? "back" : "forward"
-            root.lastKey = app.folderKey
-            root.lastTime = app.timeIndex
-            root.rebuild(Theme.motion > 0 ? StackView.ReplaceTransition : StackView.Immediate)
+            if (app.folderKey !== root.contentsKey) {
+                root.contents = ({})
+                root.recent = []
+                root.contentsKey = app.folderKey
+            }
+            root.capture()
+            if (root.keepFocus)
+                Qt.callLater(root.focusContent)
         }
     }
 
-    Component.onCompleted: rebuild(StackView.Immediate)
+    Component.onCompleted: {
+        capture()
+        Qt.callLater(() => { root.animate = true; root.focusContent() })
+    }
 }

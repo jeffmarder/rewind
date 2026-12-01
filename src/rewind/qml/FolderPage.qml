@@ -3,13 +3,13 @@ import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Layouts
 
-// One folder at one point in time. Its data is copied in when created, so an
-// outgoing page keeps showing its own moment while it animates away.
+// One folder at one point in time: the face of a card in the history deck.
+// "loading" shows a plain card face until that snapshot's contents arrive.
 FocusScope {
     id: page
 
     property var entries: []
-    property string folderState: "ok"     // "ok", "empty" or "absent"
+    property string folderState: "ok"     // ok, empty, nochanges, absent or loading
     property string title
     property string titleIcon: "folder"
     property string itemCountText
@@ -18,8 +18,11 @@ FocusScope {
     property string absentAction
     property string absentIcon: "view-history"
     property bool isNow: true
+    property bool isFront: true            // the card facing the viewer
+    property real shadowStrength: 1
+    property real faceOpacity: 1           // content fades as the card moves back
 
-    transformOrigin: Item.Top
+    onEntriesChanged: syncCurrent()
 
     function focusGrid() { grid.forceActiveFocus() }
 
@@ -42,7 +45,7 @@ FocusScope {
         layer.effect: MultiEffect {
             shadowEnabled: true
             shadowColor: "black"
-            shadowOpacity: Theme.dark ? 0.55 : 0.16
+            shadowOpacity: (Theme.dark ? 0.55 : 0.16) * page.shadowStrength
             shadowBlur: 1.0
             blurMax: 48
             shadowVerticalOffset: 10
@@ -51,6 +54,7 @@ FocusScope {
 
     RowLayout {
         id: header
+        opacity: page.faceOpacity
         anchors { left: parent.left; right: parent.right; top: parent.top }
         anchors.leftMargin: 18
         anchors.rightMargin: 18
@@ -67,9 +71,8 @@ FocusScope {
             elide: Text.ElideRight
         }
         BusyIndicator {
-            // Only the page on screen shows it; outgoing pages are frozen.
             visible: running
-            running: app.busy && page.StackView.status === StackView.Active
+            running: (app.busy && page.isFront) || page.folderState === "loading" && page.isFront
             implicitWidth: 22
             implicitHeight: 22
         }
@@ -94,7 +97,8 @@ FocusScope {
 
         anchors { top: rule.bottom; left: parent.left; right: parent.right; bottom: parent.bottom }
         anchors.margins: 12
-        visible: page.folderState === "ok"
+        visible: page.folderState === "ok" && opacity > 0
+        opacity: page.faceOpacity
         clip: true
         focus: true
         activeFocusOnTab: true
@@ -248,7 +252,7 @@ FocusScope {
     ColumnLayout {
         anchors.centerIn: grid
         width: Math.min(420, grid.width - 32)
-        visible: page.folderState !== "ok"
+        visible: page.folderState !== "ok" && page.folderState !== "loading"
         spacing: 10
 
         ThemeIcon {

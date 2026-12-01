@@ -212,9 +212,13 @@ def run(path: str | None, *, sample_mode: bool = False) -> int:
         return 1
     window = engine.rootObjects()[0]
 
+    logged = []
+
     def first_frame() -> None:
-        window.frameSwapped.disconnect(first_frame)
-        _log_launch(sys.argv[1:], _process_age_ms())
+        # A flag rather than disconnecting: frames can arrive back to back.
+        if not logged:
+            logged.append(True)
+            _log_launch(sys.argv[1:], _process_age_ms())
 
     window.frameSwapped.connect(first_frame)
 
