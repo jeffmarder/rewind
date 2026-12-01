@@ -89,5 +89,8 @@ fixed, with regression tests for each.
 
 ## Reporting a vulnerability
 
-Please report security problems privately to the maintainer rather than in a
-public issue. *(Contact details will be added before the first release.)*
+Please report security problems privately by email to
+jeffmarder@fastmail.com rather than in a public issue. Include the Rewind
+version or commit, what you found and, if possible, steps to reproduce it.
+You will get an acknowledgement, and a fix will be coordinated with you
+before details are made public.
