@@ -13,12 +13,16 @@ Security model (see the design notes, "Permission model"):
   RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS. The kernel therefore applies the
   caller's own permissions as they stood when the snapshot was taken. The
   result must be a directory owned by the caller.
+* What the caller receives is the root of a detached, read-only, nosuid,
+  nodev, noexec bind mount of that home directory, so ".." cannot climb out
+  of it into the rest of the snapshot.
 * The helper never reads file contents for the caller and only returns one
-  read-only directory descriptor per request.
+  descriptor per request.
 """
 
 from __future__ import annotations
 
+import ctypes
 import fcntl
 import os
 import pwd
@@ -213,11 +217,62 @@ def open_home(config: Config, number: int, caller: Caller, *,
         if require_read_only and not _is_read_only_subvolume(root_fd):
             raise HelperError("NotReadOnly", f"snapshot {number} is not read-only")
         if os.geteuid() != 0:
-            # Unprivileged (tests, or direct access already granted): open as ourselves.
+            # Unprivileged (tests, or direct access already granted): open as
+            # ourselves. No mount isolation is possible or needed here.
             return _open_home_as_caller(root_fd, rel_home, caller)
-        return _open_in_child(root_fd, rel_home, caller)
+        home_fd = _open_in_child(root_fd, rel_home, caller)
+        try:
+            return _detached_mount(home_fd)
+        finally:
+            os.close(home_fd)
     finally:
         os.close(root_fd)
+
+
+# A plain directory descriptor would let the holder open ".." and climb into
+# the rest of the snapshot (other users' homes, with their historical
+# permissions). Instead, hand out the root of a detached, read-only bind mount
+# of the caller's home: ".." at the root of a mount with no parent stays put,
+# so the kernel itself bounds what the descriptor can reach.
+
+SYS_OPEN_TREE = 428
+SYS_MOUNT_SETATTR = 442
+OPEN_TREE_CLONE = 1
+AT_EMPTY_PATH = 0x1000
+MOUNT_ATTR_RDONLY = 0x1
+MOUNT_ATTR_NOSUID = 0x2
+MOUNT_ATTR_NODEV = 0x4
+MOUNT_ATTR_NOEXEC = 0x8
+
+
+class _MountAttr(ctypes.Structure):
+    _fields_ = [("attr_set", ctypes.c_uint64), ("attr_clr", ctypes.c_uint64),
+                ("propagation", ctypes.c_uint64), ("userns_fd", ctypes.c_uint64)]
+
+
+def _syscall(*args) -> int:
+    r = safeopen._libc.syscall(*args)
+    if r < 0:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+    return r
+
+
+def _detached_mount(dir_fd: int) -> int:
+    try:
+        mnt = _syscall(SYS_OPEN_TREE, ctypes.c_int(dir_fd), ctypes.c_char_p(b""),
+                       ctypes.c_uint(OPEN_TREE_CLONE | os.O_CLOEXEC | AT_EMPTY_PATH))
+    except OSError as e:
+        raise HelperError("Internal", f"cannot isolate the snapshot view: {e.strerror}") from None
+    attr = _MountAttr(MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV | MOUNT_ATTR_NOEXEC,
+                      0, 0, 0)
+    try:
+        _syscall(SYS_MOUNT_SETATTR, ctypes.c_int(mnt), ctypes.c_char_p(b""),
+                 ctypes.c_uint(AT_EMPTY_PATH), ctypes.byref(attr), ctypes.c_size_t(ctypes.sizeof(attr)))
+    except OSError as e:
+        os.close(mnt)
+        raise HelperError("Internal", f"cannot make the snapshot view read-only: {e.strerror}") from None
+    return mnt
 
 
 def _open_in_child(root_fd: int, rel_home: str, caller: Caller) -> int:

@@ -47,7 +47,8 @@ def snapshots(argv: list[str]) -> int:
             if snaps:
                 fd = client.open_home(snaps[-1][0])
                 try:
-                    check = {"snapshot": snaps[-1][0], "entries": len(os.listdir(fd))}
+                    check = {"snapshot": snaps[-1][0], "entries": len(os.listdir(fd)),
+                             "contained": _dotdot_stays_inside(fd)}
                 finally:
                     os.close(fd)
     except HelperError as e:
@@ -65,4 +66,18 @@ def snapshots(argv: list[str]) -> int:
         if check:
             print(f"Opened your home in snapshot #{check['snapshot']}: "
                   f"{check['entries']} entries")
-    return 0
+            print("Isolation: '..' stays inside your home" if check["contained"]
+                  else "WARNING: '..' escapes your home in the snapshot")
+    return 0 if not check or check["contained"] else 3
+
+
+def _dotdot_stays_inside(fd: int) -> bool:
+    """True if '..' from the handed-out home resolves back to the home itself."""
+    import os
+
+    up = os.open("..", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=fd)
+    try:
+        a, b = os.fstat(fd), os.fstat(up)
+        return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
+    finally:
+        os.close(up)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 
 from jeepney import DBusAddress, HeaderFields, MessageType, new_method_call
@@ -54,5 +55,9 @@ class Client:
 
     def open_home(self, number: int) -> int:
         """A read-only directory fd for your home in snapshot ``number``. Caller closes it."""
-        (fd,) = self._call("OpenHome", "u", (number,))
-        return fd.to_raw_fd()
+        (handle,) = self._call("OpenHome", "u", (number,))
+        raw = handle.to_raw_fd()  # root of a detached mount, opened O_PATH
+        try:
+            return os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=raw)
+        finally:
+            os.close(raw)
