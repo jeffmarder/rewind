@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Qt application setup for the Rewind window."""
 
 from __future__ import annotations
@@ -240,4 +243,9 @@ def run(path: str | None, *, sample_mode: bool = False) -> int:
             qapp.quit()
         QTimer.singleShot(int(os.environ.get("REWIND_SCREENSHOT_DELAY", "1200")), grab)
 
-    return qapp.exec()
+    code = qapp.exec()
+    # Tear the interface down while the controller still exists, so bindings
+    # never evaluate against a destroyed `app` during shutdown.
+    del window
+    del engine
+    return code
