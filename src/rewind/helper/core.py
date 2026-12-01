@@ -429,7 +429,8 @@ def check_caller_process(pid: int, pidfd: int | None, caller: Caller) -> None:
         else:
             text = _read_status(pid)
     except (HelperError, OSError):
-        raise HelperError("Sandboxed", "the calling program could not be checked") from None
+        raise HelperError("Sandboxed", "Rewind can’t check the calling program, which usually "
+                                       "means it runs in a sandbox") from None
     if pidfd is not None:
         try:  # the caller must still be alive, so its PID was not reused
             signal.pidfd_send_signal(pidfd, 0)
