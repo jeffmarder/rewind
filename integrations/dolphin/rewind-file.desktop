@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+MimeType=all/allfiles;
+Actions=rewindPreviousVersions;
+X-KDE-Priority=TopLevel
+
+[Desktop Action rewindPreviousVersions]
+Name=Rewind — View Previous Versions
+Icon=view-history
+Exec=rewind %f

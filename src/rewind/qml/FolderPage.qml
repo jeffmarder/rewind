@@ -224,6 +224,13 @@ FocusScope {
                     onTriggered: app.openEntry(tile.modelData.name)
                 }
                 MenuItem {
+                    visible: !tile.modelData.isDir
+                    height: visible ? implicitHeight : 0
+                    text: qsTr("Show All Versions…")
+                    icon.name: "view-history"
+                    onTriggered: app.fileHistory(tile.modelData.name)
+                }
+                MenuItem {
                     visible: !page.isNow && !tile.modelData.isDir
                     height: visible ? implicitHeight : 0
                     text: qsTr("Compare with Current…")

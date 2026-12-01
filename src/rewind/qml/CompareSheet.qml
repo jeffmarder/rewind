@@ -156,7 +156,7 @@ Popup {
                         textFormat: Text.PlainText  // names are never markup
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
-                        text: qsTr("Now")
+                        text: sheet.data.otherWhen || qsTr("Now")
                         color: Theme.surfaceText
                         font.weight: Font.DemiBold
                     }
@@ -277,7 +277,8 @@ Popup {
                 visible: sheet.data.needsChecksums
                 text: qsTr("Calculate Checksums")
                 icon.name: "accessories-calculator"
-                onClicked: app.computeChecksums(sheet.data.name)
+                onClicked: app.computeChecksums(sheet.data.name, sheet.data.oldNumber || 0,
+                                                sheet.data.otherNumber || 0)
             }
             Button {
                 visible: sheet.data.oldExists && !sheet.data.identical
@@ -299,7 +300,7 @@ Popup {
         DiffView {
             diff: sheet.data.diff
             leftTitle: sheet.data.when
-            rightTitle: qsTr("Now")
+            rightTitle: sheet.data.otherWhen || qsTr("Now")
         }
     }
     Component {
@@ -308,7 +309,7 @@ Popup {
             oldSource: sheet.data.diff.old || ""
             currentSource: sheet.data.diff.current || ""
             leftTitle: sheet.data.when
-            rightTitle: qsTr("Now")
+            rightTitle: sheet.data.otherWhen || qsTr("Now")
         }
     }
 }

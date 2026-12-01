@@ -293,7 +293,7 @@ class HomeSourceTests(unittest.TestCase):
             self.c.compare("big.iso")
             self.assertTrue(got[0]["needsChecksums"])
             sums = self._capture(self.c.checksumsReady)
-            self.c.computeChecksums("big.iso")
+            self.c.computeChecksums("big.iso", 1, 0)
         self.assertEqual(len(sums[0]["old"]), 64)
         self.assertNotEqual(sums[0]["old"], sums[0]["current"])
 

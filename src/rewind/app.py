@@ -188,6 +188,17 @@ def run(path: str | None, *, sample_mode: bool = False) -> int:
                             sample_mode=sample_mode)
     qapp.aboutToQuit.connect(controller.shutdown)
 
+    # Opened on a file (Dolphin's "View Previous Versions", or `rewind FILE`):
+    # show its history once the timeline is known.
+    if select:
+        pending = [select]
+
+        def show_history() -> None:
+            if pending:
+                controller.fileHistory(pending.pop())
+        controller.snapshotsChanged.connect(show_history)
+        controller.historyChanged.connect(show_history)
+
     # Development aids: REWIND_AT=-4 starts that many points back from Now;
     # REWIND_COMPARE=name then opens the compare sheet for that file;
     # REWIND_ONLY_CHANGES=1 turns the filter on.

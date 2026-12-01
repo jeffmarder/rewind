@@ -26,7 +26,21 @@ ApplicationWindow {
     }
 
     function finishRestore(plan, policy) {
-        app.restore(policy || "keep-both")
+        if (plan.number)   // a specific version picked in File History
+            app.restoreVersion(plan.names[0], plan.number, policy || "keep-both")
+        else
+            app.restore(policy || "keep-both")
+    }
+
+    function restoreWithPlan(plan) {
+        if (!plan || plan.count === 0)
+            return
+        if (plan.conflicts.length > 0) {
+            restoreDialog.plan = plan
+            restoreDialog.open()
+        } else {
+            finishRestore(plan, "")
+        }
     }
 
     Connections {
@@ -43,6 +57,9 @@ ApplicationWindow {
         function onCompareReady(data) {
             compareSheet.show(data)
         }
+        function onFileHistoryReady(data) {
+            historySheet.show(data)
+        }
         function onChecksumsReady(result) {
             compareSheet.setChecksums(result)
         }
@@ -51,6 +68,11 @@ ApplicationWindow {
     CompareSheet {
         id: compareSheet
         onRestoreRequested: win.requestRestore()
+    }
+
+    FileHistorySheet {
+        id: historySheet
+        onRestoreRequested: plan => win.restoreWithPlan(plan)
     }
 
     ColumnLayout {

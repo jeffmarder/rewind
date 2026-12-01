@@ -71,6 +71,8 @@ class Controller(QObject):
     restoreFinished = Signal("QVariantMap")
     undoFinished = Signal("QVariantMap")
     compareReady = Signal("QVariantMap")
+    fileHistoryReady = Signal("QVariantMap")
+    versionCompareReady = Signal("QVariantMap")
     checksumsReady = Signal("QVariantMap")
     message = Signal("QVariantMap")          # a brief notice for the toast
     onlyChangesChanged = Signal()
@@ -137,6 +139,10 @@ class Controller(QObject):
             self._on_compared(result)
         elif kind == "checksums":
             self._on_checksums(result)
+        elif kind == "history":
+            self._emit_or_report(result, self.fileHistoryReady, "Couldn’t load this file’s history")
+        elif kind == "versioncompare":
+            self._emit_or_report(result, self.versionCompareReady, "Couldn’t compare these versions")
         elif generation == self._generation:
             self._busy_timer.stop()
             if self._busy:
@@ -376,14 +382,99 @@ class Controller(QObject):
             return _format_compare(name, when, raw, now, source, point.number, parts, stamp)
         self._loader.submit("compare", 0, job, replace=False)
 
-    @Slot(str)
-    def computeChecksums(self, name: str) -> None:  # noqa: N802
-        point, parts, source = self._points[self._index], list(self._parts), self._source
-        if point.number is None:
-            return
+    @Slot(str, int, int)
+    def computeChecksums(self, name: str, number: int, other: int) -> None:  # noqa: N802
+        """Checksums of two versions (snapshot numbers; 0 means now)."""
+        parts, source = list(self._parts), self._source
+        a, b = number or None, other or None
         self._loader.submit("checksums", 0,
-                            lambda: {"name": name, **source.checksums(point.number, parts, name)},
+                            lambda: {"name": name, **source.checksums(a, parts, name, other=b)},
                             replace=False)
+
+    # ----- file history ------------------------------------------------------
+
+    def _point(self, number: int) -> Point | None:
+        """The timeline point for a snapshot number (0 = now)."""
+        return next((p for p in self._points if (p.number or 0) == number), None)
+
+    def _when(self, point: Point) -> str:
+        return "Now" if point.number is None else timefmt.caption(point.time, self._now)
+
+    def _emit_or_report(self, result, signal, title: str) -> None:
+        if isinstance(result, Exception):
+            self.message.emit({"title": title, "detail": str(result)})
+        else:
+            signal.emit(result)
+
+    @Slot(str)
+    def fileHistory(self, name: str) -> None:  # noqa: N802
+        """All distinct versions of ``name`` (in the current folder) across the timeline."""
+        points, parts, source, now = list(self._points), list(self._parts), self._source, self._now
+
+        def job():
+            from rewind import history
+            vps = []
+            for i, p in enumerate(points):
+                st, sha = source.version_info(p.number, parts, name, history.HASH_EXACT)
+                vps.append(history.VersionPoint(i, p.number, p.time, st, sha))
+            return _format_history(name, history.group_versions(vps), now)
+        self._loader.submit("history", 0, job)
+
+    @Slot(str, int, int)
+    def compareVersions(self, name: str, number: int, other: int) -> None:  # noqa: N802
+        """Compare two versions of ``name``: snapshot numbers, 0 meaning now."""
+        a, b = self._point(number), self._point(other)
+        if a is None or b is None:
+            return
+        parts, source, now = list(self._parts), self._source, self._now
+        when_a, when_b = self._when(a), self._when(b)
+        stamp_a, stamp_b = timefmt.short_stamp(a.time), timefmt.short_stamp(b.time)
+
+        def job():
+            from rewind import diffing
+            raw = source.compare(a.number, parts, name, text_limit=diffing.TEXT_LIMIT,
+                                 hash_limit=HASH_LIMIT, other=b.number)
+            return _format_compare(name, when_a, raw, now, source, a.number, parts, stamp_a,
+                                   other=b.number, other_stamp=stamp_b, other_when=when_b)
+        self._loader.submit("versioncompare", 0, job)
+
+    @Slot(str, int)
+    def openSnapshotVersion(self, name: str, number: int) -> None:  # noqa: N802
+        point, parts, source = self._point(number), list(self._parts), self._source
+        if point is None:
+            return
+        if point.number is None:
+            _open_path(source.live_path(parts, name))
+            return
+        stamp = timefmt.short_stamp(point.time)
+        self._loader.submit("open", 0, lambda: source.open_copy(point.number, parts, name, stamp),
+                            replace=False)
+
+    @Slot(str, int, result="QVariantMap")
+    def versionRestorePlan(self, name: str, number: int) -> dict:  # noqa: N802
+        """Like restorePlan, for one version picked in file history."""
+        point = self._point(number)
+        if point is None or point.number is None:
+            return {"count": 0, "names": [], "conflicts": []}
+        exists = os.path.lexists(self._source.live_path(self._parts, name))
+        stem, ext = os.path.splitext(name)
+        return {"names": [name], "count": 1, "conflicts": [name] if exists else [],
+                "keepBothName": f"{stem} ({timefmt.short_stamp(point.time)}){ext}" if exists else "",
+                "folder": self._folder_title(), "when": self._when(point), "number": number}
+
+    @Slot(str, int, str)
+    def restoreVersion(self, name: str, number: int, policy: str) -> None:  # noqa: N802
+        point = self._point(number)
+        if point is None or point.number is None:
+            return
+        parts, source = list(self._parts), self._source
+        stamp = timefmt.short_stamp(point.time)
+        self._restoring += 1
+        self.restoringChanged.emit()
+        self._loader.submit(
+            "restore", 0,
+            lambda: (parts, source.restore(point.number, parts, [name], policy, stamp)),
+            replace=False)
 
     def _on_checksums(self, result) -> None:
         if isinstance(result, Exception):
@@ -576,7 +667,8 @@ def _signed_size(delta: int) -> str:
 
 
 def _format_compare(name: str, when: str, raw: dict, now: datetime, source, number: int,
-                    parts: list[str], stamp: str) -> dict:
+                    parts: list[str], stamp: str, *, other: int | None = None,
+                    other_stamp: str = "", other_when: str = "Now") -> dict:
     import stat as st_mod
     from rewind import diffing
 
@@ -631,9 +723,11 @@ def _format_compare(name: str, when: str, raw: dict, now: datetime, source, numb
                 and max(raw["old"]["stat"].st_size, raw["current"]["stat"].st_size) <= IMAGE_LIMIT:
             try:
                 from PySide6.QtCore import QUrl
+                right = raw["current_path"] if other is None else \
+                    source.open_copy(other, parts, name, other_stamp)
                 diff = {"kind": "image",
                         "old": QUrl.fromLocalFile(source.open_copy(number, parts, name, stamp)).toString(),
-                        "current": QUrl.fromLocalFile(raw["current_path"]).toString()}
+                        "current": QUrl.fromLocalFile(right).toString()}
             except Exception as e:  # noqa: BLE001
                 diff = {"kind": "none", "reason": f"The images couldn’t be prepared: {e}"}
         else:
@@ -641,11 +735,59 @@ def _format_compare(name: str, when: str, raw: dict, now: datetime, source, numb
                                               "Open both versions to compare this file in its own "
                                               "application."}
 
-    return {"name": name, "when": when, "verdict": verdict, "summary": summary,
+    if other is not None:
+        verdict = {"Deleted since this snapshot": "Not in the later version",
+                   "Not in this snapshot": "Not in the earlier version"}.get(verdict, verdict)
+    return {"name": name, "when": when, "otherWhen": other_when,
+            "oldNumber": number or 0, "otherNumber": other or 0,
+            "verdict": verdict, "summary": summary,
             "icon": _file_icon(name), "identical": identical is True, "differs": identical is False,
             "oldExists": old["exists"], "currentExists": cur["exists"],
             "isFile": old["kind"] == "File", "rows": rows, "diff": diff,
             "needsChecksums": "not calculated" in (old["sha"], cur["sha"])}
+
+
+def _format_history(name: str, versions, now: datetime) -> dict:
+    """Rows for the File History sheet, oldest first; the current version last."""
+    def when(p) -> str:
+        return "Now" if p.number is None else timefmt.caption(p.time, now)
+
+    def span(v) -> str:
+        if len(v.points) == 1:
+            return when(v.first)
+        first, last = v.first, v.last
+        if last.number is None:
+            return f"Since {when(first)}"
+        if first.time.date() == last.time.date():
+            return f"{when(first)} – {timefmt.time_text(last.time)}"
+        return f"{when(first)} – {when(last)}"
+
+    rows, previous = [], None
+    for v in versions:
+        n = len([p for p in v.points if p.number is not None])
+        if not v.present:
+            label = "Not present" if v.last.number is not None else "Deleted"
+            rows.append({"present": False, "title": label, "span": span(v), "detail": "",
+                         "number": v.last.number or 0, "previous": -1, "isCurrent": v.is_current,
+                         "exact": True})
+            continue
+        st = v.first.stat
+        detail = [_size_text(st.st_size)]
+        if n:
+            detail.append("1 snapshot" if n == 1 else f"{n} snapshots")
+        detail.append("modified " + timefmt.caption(datetime.fromtimestamp(st.st_mtime).astimezone(), now))
+        rows.append({"present": True,
+                     "title": "Current version" if v.is_current else ("First version" if previous is None
+                                                                       else "Changed"),
+                     "span": span(v), "detail": " · ".join(detail),
+                     "number": v.representative or 0,
+                     "previous": (previous.representative or 0) if previous is not None else -1,
+                     "isCurrent": v.is_current, "exact": v.exact})
+        previous = v
+    present = [r for r in rows if r["present"]]
+    return {"name": name, "icon": _file_icon(name), "rows": rows,
+            "versionCount": len(present), "exact": all(r["exact"] for r in present),
+            "exists": bool(versions) and versions[-1].present and versions[-1].is_current}
 
 
 def _show_in_file_manager(paths: list[str], folder: str) -> None:

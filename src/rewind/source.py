@@ -162,13 +162,14 @@ class HomeSource:
         finally:
             os.close(dir_fd)
 
-    def compare(self, number: int, parts: list[str], name: str, *,
-                text_limit: int, hash_limit: int) -> dict:
-        """Everything the compare sheet needs, read in one go on the worker thread."""
+    def compare(self, number: int | None, parts: list[str], name: str, *,
+                text_limit: int, hash_limit: int, other: int | None = None) -> dict:
+        """Everything the compare sheet needs for two versions (None = now),
+        read in one go on the worker thread."""
         from rewind import fsops
         sides = {}
         try:
-            for key, n in (("old", number), ("current", None)):
+            for key, n in (("old", number), ("current", other)):
                 st, fd = self._open_version(n, parts, name)
                 sides[key] = {"stat": st, "fd": fd, "head": b"", "data": None, "sha": None}
                 if fd >= 0:
@@ -186,16 +187,17 @@ class HomeSource:
                 else:
                     identical = fsops.same_contents(old["fd"], cur["fd"])
             return {"old": old, "current": cur, "identical": identical,
-                    "current_path": self.live_path(parts, name)}
+                    "current_path": self.live_path(parts, name) if other is None else None}
         finally:
             for side in sides.values():
                 if side["fd"] >= 0:
                     os.close(side["fd"])
                 side.pop("fd", None)
 
-    def checksums(self, number: int, parts: list[str], name: str) -> dict:
+    def checksums(self, number: int | None, parts: list[str], name: str,
+                  other: int | None = None) -> dict:
         out = {}
-        for key, n in (("old", number), ("current", None)):
+        for key, n in (("old", number), ("current", other)):
             _, fd = self._open_version(n, parts, name)
             if fd >= 0:
                 try:
@@ -203,6 +205,17 @@ class HomeSource:
                 finally:
                     os.close(fd)
         return out
+
+    def version_info(self, number: int | None, parts: list[str], name: str,
+                     hash_limit: int) -> tuple[os.stat_result | None, str | None]:
+        """(stat, sha256 or None) of one version of a file, for file history."""
+        st, fd = self._open_version(number, parts, name)
+        if fd < 0:
+            return st, None
+        try:
+            return st, (_sha256(fd) if st.st_size <= hash_limit else None)
+        finally:
+            os.close(fd)
 
     # -- restoring ----------------------------------------------------------
 
@@ -306,8 +319,8 @@ class SampleSource:
     def open_copy(self, number: int, parts: list[str], name: str, stamp: str) -> str:
         raise SourceProblem("sample", "Sample files can’t be opened")
 
-    def compare(self, number: int, parts: list[str], name: str, *,
-                text_limit: int, hash_limit: int) -> dict:
+    def compare(self, number: int | None, parts: list[str], name: str, *,
+                text_limit: int, hash_limit: int, other: int | None = None) -> dict:
         from rewind.sample import text_for
 
         def side(n):
@@ -333,15 +346,21 @@ class SampleSource:
             return {"stat": st, "head": (data or b"")[:8192], "data": data,
                     "sha": hashlib.sha256(data).hexdigest() if data is not None else None}
 
-        old, cur = side(number), side(None)
+        old, cur = side(number), side(other)
         identical = None
         if old["stat"] is not None and cur["stat"] is not None and old["data"] is not None:
             identical = old["data"] == cur["data"]
         return {"old": old, "current": cur, "identical": identical,
-                "current_path": self.live_path(parts, name)}
+                "current_path": self.live_path(parts, name) if other is None else None}
 
-    def checksums(self, number: int, parts: list[str], name: str) -> dict:
+    def checksums(self, number: int | None, parts: list[str], name: str,
+                  other: int | None = None) -> dict:
         return {}
+
+    def version_info(self, number: int | None, parts: list[str], name: str,
+                     hash_limit: int) -> tuple[os.stat_result | None, str | None]:
+        info = self.compare(number, parts, name, text_limit=0, hash_limit=hash_limit)["old"]
+        return info["stat"], info["sha"]
 
     def restore(self, number: int, parts: list[str], names: list[str], policy: str,
                 stamp: str) -> dict:
