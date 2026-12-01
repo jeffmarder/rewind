@@ -10,6 +10,9 @@ ExecStart=/usr/lib/rewind/rewind-helper
 # Started on demand by the system bus; exits after a short idle period.
 # It only needs to traverse root-owned snapshot directories and drop to the
 # caller's identity in a child process.
+# RestrictSUIDSGID is deliberately absent: its seccomp filter blocks openat2
+# entirely (it cannot inspect openat2's flags). The helper creates no files,
+# and NoNewPrivileges plus the capability set already cover that risk.
 CapabilityBoundingSet=CAP_SETUID CAP_SETGID
 NoNewPrivileges=yes
 ProtectSystem=strict
@@ -27,7 +30,6 @@ ProtectHostname=yes
 ProtectProc=invisible
 RestrictNamespaces=yes
 RestrictRealtime=yes
-RestrictSUIDSGID=yes
 LockPersonality=yes
 SystemCallArchitectures=native
 UMask=0077

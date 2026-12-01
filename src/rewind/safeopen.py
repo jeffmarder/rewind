@@ -38,6 +38,9 @@ def openat2(dir_fd: int, path: str, flags: int, resolve: int = STRICT, mode: int
     """Open ``path`` relative to ``dir_fd``; raises OSError like os.open."""
     if not path or path.startswith("/"):
         raise OSError(errno.EINVAL, "path must be relative and non-empty", path)
+    global _have_openat2
+    if not _have_openat2:
+        return _walk(dir_fd, path, flags, mode)
     how = _OpenHow(flags | os.O_CLOEXEC, mode, resolve)
     encoded = os.fsencode(path)
     while True:
@@ -48,7 +51,41 @@ def openat2(dir_fd: int, path: str, flags: int, resolve: int = STRICT, mode: int
         err = ctypes.get_errno()
         if err in (errno.EINTR, errno.EAGAIN):  # EAGAIN: a racing rename; retry
             continue
+        if err == errno.ENOSYS:
+            # Kernel too old, or a seccomp sandbox that cannot inspect
+            # openat2's flags (systemd's RestrictSUIDSGID, Flatpak) blocks it.
+            _have_openat2 = False
+            return _walk(dir_fd, path, flags, mode)
         raise OSError(err, os.strerror(err), path)
+
+
+_have_openat2 = True
+
+
+def _walk(dir_fd: int, path: str, flags: int, mode: int) -> int:
+    """Fallback: open one component at a time, never following symlinks.
+
+    Equivalent to RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS for our purposes:
+    "..", absolute paths and symlinks at any depth are rejected. It does not
+    enforce RESOLVE_NO_XDEV; nothing beneath a snapshot is a mount point.
+    """
+    parts = [p for p in path.split("/") if p not in ("", ".")]
+    if any(p == ".." for p in parts):
+        raise OSError(errno.EXDEV, "path escapes its directory", path)
+    if not parts:
+        return os.open(".", flags | os.O_CLOEXEC, mode, dir_fd=dir_fd)
+    cur = dir_fd
+    try:
+        for part in parts[:-1]:
+            nxt = os.open(part, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                          dir_fd=cur)
+            if cur != dir_fd:
+                os.close(cur)
+            cur = nxt
+        return os.open(parts[-1], flags | os.O_NOFOLLOW | os.O_CLOEXEC, mode, dir_fd=cur)
+    finally:
+        if cur != dir_fd:
+            os.close(cur)
 
 
 def open_dir(dir_fd: int, path: str) -> int:

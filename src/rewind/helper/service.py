@@ -21,7 +21,8 @@ import os
 import sys
 import time
 
-from jeepney import DBusAddress, HeaderFields, MessageType, new_error, new_method_call, new_method_return
+from jeepney import (DBusAddress, HeaderFields, MatchRule, MessageType, new_error,
+                     new_method_call, new_method_return)
 from jeepney.bus_messages import message_bus
 from jeepney.io.blocking import open_dbus_connection
 
@@ -39,11 +40,11 @@ def log(text: str) -> None:
 
 
 class Service:
-    def __init__(self) -> None:
-        self.inbox = open_dbus_connection(bus="SYSTEM", enable_fds=True)
+    def __init__(self, bus: str = "SYSTEM") -> None:
+        self.inbox = open_dbus_connection(bus=bus, enable_fds=True)
         # A separate connection for our own outgoing calls, so replies to them
         # never get mixed up with incoming requests.
-        self.outbox = open_dbus_connection(bus="SYSTEM")
+        self.outbox = open_dbus_connection(bus=bus)
 
     def caller_uid(self, sender: str) -> int:
         reply = self.outbox.send_and_get_reply(message_bus.GetConnectionUnixUser(sender))
@@ -101,10 +102,25 @@ class Service:
                 os.close(fd)
 
     def run(self) -> int:
-        code = self.inbox.send_and_get_reply(message_bus.RequestName(BUS_NAME, 4)).body[0]
+        try:
+            return self._serve()
+        finally:
+            self.inbox.close()
+            self.outbox.close()
+
+    def _serve(self) -> int:
+        # When the bus starts us for a call, it delivers that call as soon as
+        # we own the name, possibly before the RequestName reply. A blocking
+        # send_and_get_reply discards other messages while it waits, so catch
+        # method calls in a filter meanwhile and handle them first.
+        with self.inbox.filter(MatchRule(type="method_call"), bufsize=64) as early:
+            code = self.inbox.send_and_get_reply(message_bus.RequestName(BUS_NAME, 4)).body[0]
         if code != 1:  # 1 = primary owner
             log(f"could not own {BUS_NAME} (reply {code})")
             return 1
+        log(f"started; {len(early)} queued request(s)")
+        for msg in list(early):
+            self.handle(msg)
         last = time.monotonic()
         while True:
             try:

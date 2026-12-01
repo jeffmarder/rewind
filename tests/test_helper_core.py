@@ -147,6 +147,34 @@ class SafeOpenTests(unittest.TestCase):
     def test_normal_open_works(self):
         os.close(safeopen.open_dir(self.fd, "inside"))
 
+    def test_symlink_in_the_middle_is_refused(self):
+        os.symlink(self.tmp.name, os.path.join(self.root, "dirlink"))
+        with self.assertRaises(OSError):
+            safeopen.open_file(self.fd, "dirlink/secret")
+
+    def test_dot_means_the_directory_itself(self):
+        fd = safeopen.open_dir(self.fd, ".")
+        try:
+            self.assertIn("inside", os.listdir(fd))
+        finally:
+            os.close(fd)
+
+
+class SafeOpenFallbackTests(SafeOpenTests):
+    """The same guarantees when openat2 is unavailable (ENOSYS in sandboxes)."""
+
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+        patcher = mock.patch.object(safeopen, "_have_openat2", False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_fallback_is_really_used(self):
+        from unittest import mock
+        with mock.patch.object(safeopen._libc, "syscall", side_effect=AssertionError):
+            os.close(safeopen.open_dir(self.fd, "inside"))
+
 
 if __name__ == "__main__":
     unittest.main()

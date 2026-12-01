@@ -23,8 +23,8 @@ class HelperError(Exception):
 
 
 class Client:
-    def __init__(self) -> None:
-        self._conn = open_dbus_connection(bus="SYSTEM", enable_fds=True)
+    def __init__(self, bus: str = "SYSTEM") -> None:
+        self._conn = open_dbus_connection(bus=bus, enable_fds=True)
 
     def close(self) -> None:
         self._conn.close()
