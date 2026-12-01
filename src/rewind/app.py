@@ -156,7 +156,7 @@ def _choose_style() -> None:
 def run(path: str | None, *, sample_mode: bool = False) -> int:
     QGuiApplication.setApplicationName("Rewind")
     QGuiApplication.setApplicationDisplayName("Rewind")
-    QGuiApplication.setDesktopFileName("rewind")
+    QGuiApplication.setDesktopFileName("io.github.jeffmarder.Rewind")
     _choose_style()
     # QApplication rather than QGuiApplication: the KDE desktop style paints
     # controls through QStyle, which needs the widgets application object.

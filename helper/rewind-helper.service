@@ -7,7 +7,7 @@ Documentation=file:///usr/share/doc/rewind/README.md
 
 [Service]
 Type=dbus
-BusName=local.rewind.Helper1
+BusName=io.github.jeffmarder.Rewind.Helper1
 ExecStart=/usr/lib/rewind/rewind-helper
 
 # Started on demand by the system bus; exits after a short idle period.

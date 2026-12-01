@@ -3,7 +3,7 @@
 
 """System D-Bus front end for the helper.
 
-Methods (interface ``local.rewind.Helper1``):
+Methods (interface ``io.github.jeffmarder.Rewind.Helper1``):
 
   ListSnapshots() -> (s config, a(ux) snapshots)
       Snapshots of the Snapper config covering the caller's home:
@@ -12,7 +12,7 @@ Methods (interface ``local.rewind.Helper1``):
       A read-only directory descriptor for the caller's home inside
       snapshot ``number``.
 
-Every call is authorised with polkit (action ``local.rewind.browse-home-history``)
+Every call is authorised with polkit (action ``io.github.jeffmarder.Rewind.browse-home-history``)
 against the caller's bus name, the caller's uid comes from the bus, not from
 arguments, and callers that look sandboxed are refused (core.check_caller_process). The service exits after a short idle period; the bus starts it
 again on the next call.

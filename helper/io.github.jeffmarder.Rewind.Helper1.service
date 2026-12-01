@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 [D-BUS Service]
-Name=local.rewind.Helper1
+Name=io.github.jeffmarder.Rewind.Helper1
 Exec=/usr/lib/rewind/rewind-helper
 User=root
 SystemdService=rewind-helper.service

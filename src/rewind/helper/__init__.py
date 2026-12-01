@@ -8,8 +8,8 @@ must not import Qt or anything else from the GUI side.
 """
 
 # Provisional names until the project name is settled (see design notes).
-BUS_NAME = "local.rewind.Helper1"
-OBJECT_PATH = "/local/rewind/Helper1"
-INTERFACE = "local.rewind.Helper1"
-POLKIT_ACTION = "local.rewind.browse-home-history"
-ERROR_PREFIX = "local.rewind.Helper1.Error."
+BUS_NAME = "io.github.jeffmarder.Rewind.Helper1"
+OBJECT_PATH = "/io/github/jeffmarder/Rewind/Helper1"
+INTERFACE = "io.github.jeffmarder.Rewind.Helper1"
+POLKIT_ACTION = "io.github.jeffmarder.Rewind.browse-home-history"
+ERROR_PREFIX = "io.github.jeffmarder.Rewind.Helper1.Error."

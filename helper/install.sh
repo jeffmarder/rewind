@@ -19,10 +19,10 @@ src=$here/../src/rewind
 lib=/usr/lib/rewind
 
 files="
-/usr/share/dbus-1/system.d/local.rewind.Helper1.conf
-/usr/share/dbus-1/system-services/local.rewind.Helper1.service
+/usr/share/dbus-1/system.d/io.github.jeffmarder.Rewind.Helper1.conf
+/usr/share/dbus-1/system-services/io.github.jeffmarder.Rewind.Helper1.service
 /usr/lib/systemd/system/rewind-helper.service
-/usr/share/polkit-1/actions/local.rewind.policy
+/usr/share/polkit-1/actions/io.github.jeffmarder.Rewind.policy
 "
 
 reload_bus() {
@@ -54,11 +54,11 @@ install -m 0644 "$src/helper/__init__.py" "$src/helper/core.py" "$src/helper/ser
     "$lib/python/rewind/helper/"
 install -m 0755 "$here/rewind-helper" "$lib/rewind-helper"
 
-install -D -m 0644 "$here/local.rewind.Helper1.conf" /usr/share/dbus-1/system.d/local.rewind.Helper1.conf
-install -D -m 0644 "$here/local.rewind.Helper1.service" \
-    /usr/share/dbus-1/system-services/local.rewind.Helper1.service
+install -D -m 0644 "$here/io.github.jeffmarder.Rewind.Helper1.conf" /usr/share/dbus-1/system.d/io.github.jeffmarder.Rewind.Helper1.conf
+install -D -m 0644 "$here/io.github.jeffmarder.Rewind.Helper1.service" \
+    /usr/share/dbus-1/system-services/io.github.jeffmarder.Rewind.Helper1.service
 install -D -m 0644 "$here/rewind-helper.service" /usr/lib/systemd/system/rewind-helper.service
-install -D -m 0644 "$here/local.rewind.policy" /usr/share/polkit-1/actions/local.rewind.policy
+install -D -m 0644 "$here/io.github.jeffmarder.Rewind.policy" /usr/share/polkit-1/actions/io.github.jeffmarder.Rewind.policy
 
 reload_bus
 echo "Rewind helper installed. It starts on demand; nothing runs until Rewind asks."

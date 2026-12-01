@@ -71,7 +71,7 @@ password, add a polkit rule such as
 
 ```js
 polkit.addRule(function(action, subject) {
-    if (action.id == "local.rewind.browse-home-history" && subject.active && subject.local)
+    if (action.id == "io.github.jeffmarder.Rewind.browse-home-history" && subject.active && subject.local)
         return polkit.Result.AUTH_SELF_KEEP;
 });
 ```
