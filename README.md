@@ -38,5 +38,5 @@ otherwise Rewind follows KDE's animation speed setting.
 ## Tests
 
 ```sh
-PYTHONPATH=src QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests
+PYTHONPATH=src:tests QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests
 ```
