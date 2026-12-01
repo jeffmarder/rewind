@@ -27,7 +27,9 @@ Item {
         enabled: root.animate && Theme.motion > 0
         // Eases in and out, and keeps its speed when retargeted, so holding
         // a key flows through the deck rather than restarting each step.
-        SmoothedAnimation { duration: Theme.ms(560); velocity: -1; reversingMode: SmoothedAnimation.Eased }
+        // Base pace at KDE's default animation speed; Theme.ms() scales it by
+        // the global Animation speed setting (and 0 turns it off).
+        SmoothedAnimation { duration: Theme.ms(420); velocity: -1; reversingMode: SmoothedAnimation.Eased }
     }
 
     // Loaded folder contents, keyed by snapshot number (0 = now). A few are
@@ -58,6 +60,14 @@ Item {
             delete c[r.shift()]
         recent = r
         contents = c
+    }
+
+    function inTimeline(item) {
+        // The timeline's list keeps focus on its current row, so check ancestors.
+        for (let it = item; it; it = it.parent)
+            if (it.objectName === "timeline")
+                return true
+        return false
     }
 
     function frontCard() {
@@ -180,8 +190,7 @@ Item {
     Connections {
         target: app
         function onTimeChanged() {
-            const focusItem = root.Window.activeFocusItem
-            root.keepFocus = !focusItem || focusItem.objectName !== "timeline"
+            root.keepFocus = !root.inTimeline(root.Window.activeFocusItem)
         }
         function onSnapshotsChanged() {
             // The timeline was replaced (startup): jump, don't fly through it.
