@@ -1,0 +1,63 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Rectangle {
+    id: footer
+
+    signal restoreRequested()
+    signal doneRequested()
+
+    implicitHeight: 60
+    color: Theme.window
+
+    readonly property int count: app.selectionCount
+    readonly property string selectionText:
+        count === 0 ? "" : count === 1 ? qsTr("1 item selected") : qsTr("%1 items selected").arg(count)
+
+    Rectangle {
+        width: parent.width
+        height: 1
+        color: Theme.hairline
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 18
+        anchors.rightMargin: 18
+        spacing: 10
+
+        Label {
+            Layout.fillWidth: true
+            color: Theme.subtle
+            elide: Text.ElideRight
+            text: [app.isNow ? qsTr("Current files") : qsTr("Read-only snapshot"), footer.selectionText]
+                  .filter(s => s !== "").join("  ·  ")
+        }
+
+        Button {
+            visible: !app.isNow
+            text: qsTr("Back to Now")
+            icon.name: "go-bottom"
+            onClicked: app.goNow()
+        }
+        Button {
+            visible: app.isNow
+            text: qsTr("Done")
+            onClicked: footer.doneRequested()
+        }
+        Button {
+            highlighted: true
+            enabled: !app.isNow && footer.count > 0
+            icon.name: "document-revert"
+            text: footer.count === 0 ? qsTr("Restore…")
+                  : footer.count === 1 ? qsTr("Restore 1 Item…")
+                  : qsTr("Restore %1 Items…").arg(footer.count)
+            onClicked: footer.restoreRequested()
+            ToolTip.visible: hovered && !enabled
+            ToolTip.delay: 500
+            ToolTip.text: app.isNow ? qsTr("Choose an earlier time in the timeline")
+                                    : qsTr("Select the items to restore")
+        }
+    }
+}

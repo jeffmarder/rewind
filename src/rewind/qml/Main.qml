@@ -1,0 +1,94 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+ApplicationWindow {
+    id: win
+
+    width: 1120
+    height: 760
+    minimumWidth: 760
+    minimumHeight: 540
+    visible: true
+    title: app.folderTitle + " — Rewind"
+    color: Theme.window
+
+    function requestRestore() {
+        const plan = app.restorePlan()
+        if (plan.count === 0)
+            return
+        if (plan.conflicts.length > 0) {
+            restoreDialog.plan = plan
+            restoreDialog.open()
+        } else {
+            finishRestore(plan, "")
+        }
+    }
+
+    function finishRestore(plan, policy) {
+        const what = plan.count === 1 ? qsTr("Restored “%1”").arg(plan.names[0])
+                                      : qsTr("Restored %1 items").arg(plan.count)
+        toast.show(what, qsTr("Prototype: no files were changed"), true)
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        TopBar {
+            Layout.fillWidth: true
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 0
+
+            HistoryStack {
+                id: stage
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+            }
+
+            Timeline {
+                id: timeline
+                Layout.preferredWidth: 200
+                Layout.fillHeight: true
+            }
+        }
+
+        Footer {
+            Layout.fillWidth: true
+            onRestoreRequested: win.requestRestore()
+            onDoneRequested: win.close()
+        }
+    }
+
+    Toast {
+        id: toast
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.horizontalCenterOffset: -timeline.width / 2
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 84
+    }
+
+    RestoreDialog {
+        id: restoreDialog
+        onChosen: policy => win.finishRestore(plan, policy)
+    }
+
+    Shortcut { sequence: "Ctrl+Up"; onActivated: app.earlier() }
+    Shortcut { sequence: "Ctrl+Down"; onActivated: app.later() }
+    Shortcut { sequence: "Ctrl+End"; onActivated: app.goNow() }
+    Shortcut { sequences: ["Alt+Up", "Backspace"]; onActivated: app.goUp() }
+    Shortcut { sequence: "Escape"; enabled: !app.isNow; onActivated: app.goNow() }
+    Shortcut { sequence: StandardKey.SelectAll; onActivated: app.selectAll() }
+    Shortcut { sequence: StandardKey.Quit; onActivated: win.close() }
+    Shortcut { sequence: "Ctrl+W"; onActivated: win.close() }
+
+    Component.onCompleted: {
+        if (app.notice)
+            toast.show(app.notice, "", false)
+        stage.focusContent()
+    }
+}

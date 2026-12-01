@@ -1,0 +1,251 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Effects
+import QtQuick.Layouts
+
+// One folder at one point in time. Its data is copied in when created, so an
+// outgoing page keeps showing its own moment while it animates away.
+FocusScope {
+    id: page
+
+    property var entries: []
+    property string folderState: "ok"     // "ok", "empty" or "absent"
+    property string title
+    property string titleIcon: "folder"
+    property string itemCountText
+    property string absentTitle
+    property string absentDetail
+    property string absentAction
+    property bool isNow: true
+
+    transformOrigin: Item.Top
+
+    function focusGrid() { grid.forceActiveFocus() }
+
+    function syncCurrent() {
+        const i = entries.findIndex(e => app.selection.indexOf(e.name) >= 0)
+        grid.syncing = true
+        grid.currentIndex = i
+        if (i >= 0)
+            grid.positionViewAtIndex(i, GridView.Contain)
+        grid.syncing = false
+    }
+
+    Rectangle {
+        id: card
+        anchors.fill: parent
+        radius: Theme.radius
+        color: Theme.surface
+        border.color: Theme.cardBorder
+        layer.enabled: true
+        layer.effect: MultiEffect {
+            shadowEnabled: true
+            shadowColor: "black"
+            shadowOpacity: Theme.dark ? 0.55 : 0.16
+            shadowBlur: 1.0
+            blurMax: 48
+            shadowVerticalOffset: 10
+        }
+    }
+
+    RowLayout {
+        id: header
+        anchors { left: parent.left; right: parent.right; top: parent.top }
+        anchors.leftMargin: 18
+        anchors.rightMargin: 18
+        height: 52
+        spacing: 10
+
+        ThemeIcon { name: page.titleIcon; size: 22 }
+        Label {
+            Layout.fillWidth: true
+            text: page.title
+            color: Theme.surfaceText
+            font.weight: Font.DemiBold
+            font.pointSize: Qt.application.font.pointSize * 1.1
+            elide: Text.ElideRight
+        }
+        Label {
+            text: page.itemCountText
+            color: Theme.surfaceSubtle
+        }
+    }
+
+    Rectangle {
+        id: rule
+        anchors.top: header.bottom
+        x: 1
+        width: parent.width - 2
+        height: 1
+        color: Theme.cardBorder
+    }
+
+    GridView {
+        id: grid
+        property bool syncing: false
+
+        anchors { top: rule.bottom; left: parent.left; right: parent.right; bottom: parent.bottom }
+        anchors.margins: 12
+        visible: page.folderState === "ok"
+        clip: true
+        focus: true
+        activeFocusOnTab: true
+        keyNavigationEnabled: true
+        boundsBehavior: Flickable.StopAtBounds
+        currentIndex: -1
+        cellWidth: Math.floor(width / Math.max(1, Math.floor(width / 124)))
+        cellHeight: 150
+        model: page.entries
+        ScrollBar.vertical: ScrollBar {}
+
+        Accessible.role: Accessible.List
+        Accessible.name: qsTr("Contents of %1").arg(page.title)
+
+        onCurrentIndexChanged: {
+            // Keyboard movement selects the current item, as in Dolphin.
+            if (!syncing && activeFocus && currentIndex >= 0)
+                app.selectOnly(page.entries[currentIndex].name)
+        }
+
+        Keys.onReturnPressed: if (currentIndex >= 0) app.openEntry(page.entries[currentIndex].name)
+        Keys.onEnterPressed: if (currentIndex >= 0) app.openEntry(page.entries[currentIndex].name)
+        Keys.onSpacePressed: if (currentIndex >= 0) app.toggle(page.entries[currentIndex].name)
+
+        delegate: Item {
+            id: tile
+            required property var modelData
+            required property int index
+            readonly property bool selected: app.selection.indexOf(modelData.name) >= 0
+            readonly property bool focused: GridView.isCurrentItem && grid.activeFocus
+
+            width: grid.cellWidth
+            height: grid.cellHeight
+
+            Accessible.role: Accessible.ListItem
+            Accessible.name: modelData.name
+                             + (modelData.deletedSince ? ", " + qsTr("deleted since") : "")
+                             + (modelData.changedSince ? ", " + qsTr("changed since") : "")
+            Accessible.selected: selected
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 4
+                radius: 10
+                color: tile.selected ? Theme.selectionFill
+                                     : mouse.containsMouse ? Theme.hoverFill : "transparent"
+                border.width: tile.focused ? 2 : 1
+                border.color: tile.focused ? Theme.accent
+                                           : tile.selected ? Theme.selectionBorder : "transparent"
+            }
+
+            Column {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: 14
+                width: parent.width - 16
+                spacing: 6
+
+                ThemeIcon {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    name: tile.modelData.icon
+                    size: 52
+                }
+                Label {
+                    width: parent.width
+                    text: tile.modelData.name
+                    color: Theme.surfaceText
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+                Label {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    visible: tile.modelData.deletedSince
+                    text: qsTr("Deleted since")
+                    color: Theme.badgeText
+                    font.pointSize: Qt.application.font.pointSize * 0.82
+                    font.weight: Font.DemiBold
+                    topPadding: 2
+                    bottomPadding: 2
+                    leftPadding: 8
+                    rightPadding: 8
+                    background: Rectangle { radius: height / 2; color: Theme.badgeFill }
+                }
+            }
+
+            MouseArea {
+                id: mouse
+                anchors.fill: parent
+                hoverEnabled: true
+                acceptedButtons: Qt.LeftButton
+                onPressed: grid.forceActiveFocus()
+                onClicked: mouseEvent => {
+                    grid.syncing = true
+                    grid.currentIndex = tile.index
+                    grid.syncing = false
+                    if (mouseEvent.modifiers & Qt.ControlModifier)
+                        app.toggle(tile.modelData.name)
+                    else
+                        app.selectOnly(tile.modelData.name)
+                }
+                onDoubleClicked: app.openEntry(tile.modelData.name)
+            }
+
+            ToolTip.visible: mouse.containsMouse && !mouse.pressed
+            ToolTip.delay: 700
+            ToolTip.text: tile.modelData.name + "\n" + tile.modelData.detail
+                          + (tile.modelData.changedSince ? "\n" + qsTr("Changed since this snapshot") : "")
+        }
+
+        Component.onCompleted: page.syncCurrent()
+    }
+
+    // Empty and absent states. A missing folder never falls back to live contents.
+    ColumnLayout {
+        anchors.centerIn: grid
+        width: Math.min(420, grid.width - 32)
+        visible: page.folderState !== "ok"
+        spacing: 10
+
+        ThemeIcon {
+            Layout.alignment: Qt.AlignHCenter
+            name: page.folderState === "empty" ? "folder|inode-directory" : "view-history"
+            size: 64
+            opacity: 0.55
+        }
+        Label {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            color: Theme.surfaceText
+            font.pointSize: Qt.application.font.pointSize * 1.15
+            font.weight: Font.DemiBold
+            text: page.folderState === "empty"
+                  ? (page.isNow ? qsTr("This folder is empty") : qsTr("This folder was empty at this time"))
+                  : page.absentTitle
+        }
+        Label {
+            Layout.fillWidth: true
+            visible: text !== ""
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            color: Theme.surfaceSubtle
+            text: page.folderState === "absent" ? page.absentDetail : ""
+        }
+        Button {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: 6
+            visible: page.folderState === "absent" && page.absentAction !== ""
+            text: page.absentAction
+            onClicked: app.followAbsentAction()
+        }
+    }
+
+    Connections {
+        target: app
+        function onSelectionChanged() {
+            if (!grid.activeFocus)
+                page.syncCurrent()
+        }
+    }
+}

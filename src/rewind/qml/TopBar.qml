@@ -1,0 +1,68 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Rectangle {
+    implicitHeight: 52
+    color: Theme.window
+
+    RowLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 12
+        anchors.rightMargin: 16
+        spacing: 2
+
+        Repeater {
+            model: app.pathSegments
+
+            delegate: RowLayout {
+                id: crumb
+                required property string modelData
+                required property int index
+                readonly property bool last: index === app.pathSegments.length - 1
+                spacing: 2
+
+                Label {
+                    visible: crumb.index > 0
+                    text: "›"
+                    color: Theme.subtle
+                    font.pointSize: Qt.application.font.pointSize * 1.2
+                }
+
+                ToolButton {
+                    text: crumb.modelData
+                    icon.name: crumb.index === 0 ? "user-home" : ""
+                    display: AbstractButton.TextBesideIcon
+                    font.weight: crumb.last ? Font.DemiBold : Font.Normal
+                    focusPolicy: Qt.TabFocus
+                    Accessible.name: crumb.last ? qsTr("%1, current folder").arg(crumb.modelData)
+                                                : qsTr("Go to %1").arg(crumb.modelData)
+                    onClicked: if (!crumb.last) app.goToDepth(crumb.index)
+                }
+            }
+        }
+
+        Item { Layout.fillWidth: true }
+
+        Label {
+            text: qsTr("Prototype · sample data")
+            color: Theme.subtle
+            font.pointSize: Qt.application.font.pointSize * 0.9
+            padding: 6
+            leftPadding: 10
+            rightPadding: 10
+            background: Rectangle {
+                radius: height / 2
+                color: "transparent"
+                border.color: Theme.hairline
+            }
+        }
+    }
+
+    Rectangle {
+        anchors.bottom: parent.bottom
+        width: parent.width
+        height: 1
+        color: Theme.hairline
+    }
+}

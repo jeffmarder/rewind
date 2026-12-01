@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+MimeType=inode/directory;all/allfiles;
+Actions=rewindHistory;
+X-KDE-Priority=TopLevel
+
+[Desktop Action rewindHistory]
+Name=Rewind — Browse History
+Icon=document-revert
+Exec=rewind %f
