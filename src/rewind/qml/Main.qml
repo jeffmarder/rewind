@@ -83,6 +83,7 @@ ApplicationWindow {
     Shortcut { sequences: ["Alt+Up", "Backspace"]; onActivated: app.goUp() }
     Shortcut { sequence: "Escape"; enabled: !app.isNow; onActivated: app.goNow() }
     Shortcut { sequence: StandardKey.SelectAll; onActivated: app.selectAll() }
+    Shortcut { sequences: ["Ctrl+H", "Alt+."]; onActivated: app.showHidden = !app.showHidden }
     Shortcut { sequence: StandardKey.Quit; onActivated: win.close() }
     Shortcut { sequence: "Ctrl+W"; onActivated: win.close() }
 

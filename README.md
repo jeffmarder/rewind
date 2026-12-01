@@ -8,25 +8,29 @@ It is aimed at KDE Plasma first.
 
 ## Status
 
-**Visual prototype.** The window, timeline, transitions and states run on
-built-in sample data. Rewind does not yet read real snapshots or restore
-anything; Restore only shows what would happen.
+**Early development.** Rewind browses your real home snapshots through its
+privileged helper (see `helper/`), or built-in sample data with `--sample`.
+Restore does not write files yet; it only shows what would happen.
 
-## Running the prototype
+## Running
 
-Requires Python 3.11+ and your distribution's PySide6 (Arch: `pacman -S pyside6`).
+Requires Linux 5.12+, Python 3.11+, your distribution's PySide6 and jeepney
+(Arch: `pacman -S pyside6 python-jeepney`).
 Do not use the PyPI wheel: it bundles its own Qt and cannot use the KDE
 platform theme, so Breeze colours, fonts and dark mode would not apply.
 
 ```sh
+sudo helper/install.sh                         # once: the snapshot helper
+PYTHONPATH=src python3 -m rewind snapshots     # check it: lists snapshots
 PYTHONPATH=src python3 -m rewind              # opens at Home
+PYTHONPATH=src python3 -m rewind --sample     # sample history, no helper needed
 PYTHONPATH=src python3 -m rewind ~/Documents  # opens a folder
 PYTHONPATH=src python3 -m rewind ~/Documents/meeting-notes.md
 ```
 
 Keyboard: arrow keys and Enter in the folder view; Backspace or Alt+Up goes
 up a folder; Ctrl+Up / Ctrl+Down move through time (or Up/Down with the
-timeline focused); Escape or Ctrl+End returns to Now.
+timeline focused); Escape or Ctrl+End returns to Now; Ctrl+H shows hidden files.
 
 Set `REWIND_REDUCED_MOTION=1` to preview the experience with animations off;
 otherwise Rewind follows KDE's animation speed setting.

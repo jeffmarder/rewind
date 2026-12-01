@@ -44,7 +44,22 @@ Rectangle {
 
         Item { Layout.fillWidth: true }
 
+        ToolButton {
+            icon.name: "view-hidden"
+            checkable: true
+            checked: app.showHidden
+            onToggled: app.showHidden = checked
+            focusPolicy: Qt.TabFocus
+            display: AbstractButton.IconOnly
+            text: qsTr("Show Hidden Files")
+            Accessible.name: text
+            ToolTip.visible: hovered
+            ToolTip.delay: 500
+            ToolTip.text: text + " (Ctrl+H)"
+        }
+
         Label {
+            visible: app.sampleMode
             text: qsTr("Prototype · sample data")
             color: Theme.subtle
             font.pointSize: Qt.application.font.pointSize * 0.9

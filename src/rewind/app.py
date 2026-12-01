@@ -18,6 +18,8 @@ from PySide6.QtWidgets import QApplication
 
 from rewind import sample
 from rewind.controller import Controller
+from rewind.loader import Loader
+from rewind.source import HomeSource, SampleSource
 
 QML_DIR = Path(__file__).resolve().parent / "qml"
 
@@ -62,29 +64,67 @@ def _motion_factor() -> float:
         return 1.0
 
 
-def _resolve_start(path: str | None, data: sample.Sample) -> tuple[list[str], str | None, str]:
-    """Map a command-line path onto the sample tree: (folder parts, selected name, notice)."""
-    home = Path.home()
+def resolve_start(path: str | None, source, *, sample_mode: bool = False
+                  ) -> tuple[list[str], str | None, str]:
+    """Map a command-line path to (folder parts, selected name, notice).
+
+    A path that no longer exists opens its nearest existing parent with the
+    missing item selected, ready to be found further back in time.
+    """
+    home = Path(source.home)
     if not path:
         return [], None, ""
     p = Path(os.path.abspath(os.path.expanduser(path)))
     try:
-        rel = p.relative_to(home)
+        parts = list(p.relative_to(home).parts)
     except ValueError:
         return [], None, "Rewind only shows files in your home folder."
-    parts = list(rel.parts)
 
-    node, walked = data.root, []
-    for name in parts:
-        child = node.children.get(name)
-        if child is None:
+    walked: list[str] = []
+    for i, name in enumerate(parts):
+        if source.is_live_dir(walked + [name]):
+            walked.append(name)
+            continue
+        rest = parts[i:]
+        if sample_mode:
+            if len(rest) == 1 and _sample_has(source, walked, name):
+                return walked, name, ""
             shown = "/".join(parts)
             return walked, None, (f"Prototype: “{shown}” isn’t in the sample data, "
                                   "so Rewind opened the nearest sample folder.")
-        if not child.is_dir:
-            return walked, name, ""
-        node, walked = child, walked + [name]
+        if len(rest) == 1 and os.path.lexists(p):
+            return walked, name, ""  # an existing file: select it
+        return walked, name, f"“{'/'.join(rest)}” isn’t in your home folder now. " \
+                             "Look for it at an earlier time."
     return walked, None, ""
+
+
+def _sample_has(source, parts: list[str], name: str) -> bool:
+    try:
+        return any(e.name == name for e in source.listdir(None, parts))
+    except OSError:
+        return False
+
+
+def _special_icons(home: str) -> dict:
+    """Icons for the XDG user folders (Documents, Pictures, ...) wherever they are."""
+    from PySide6.QtCore import QStandardPaths as SP
+    icons = {}
+    for loc, icon in ((SP.StandardLocation.DocumentsLocation, "folder-documents"),
+                      (SP.StandardLocation.PicturesLocation, "folder-pictures"),
+                      (SP.StandardLocation.MusicLocation, "folder-music"),
+                      (SP.StandardLocation.MoviesLocation, "folder-videos"),
+                      (SP.StandardLocation.DownloadLocation, "folder-download"),
+                      (SP.StandardLocation.DesktopLocation, "user-desktop"),
+                      (SP.StandardLocation.TemplatesLocation, "folder-templates"),
+                      (SP.StandardLocation.PublicShareLocation, "folder-publicshare")):
+        path = SP.writableLocation(loc)
+        if path and os.path.normpath(path) != os.path.normpath(home):
+            try:
+                icons[tuple(Path(path).relative_to(home).parts)] = icon
+            except ValueError:
+                pass
+    return icons
 
 
 def _log_launch(argv: list[str], age_ms: float | None) -> None:
@@ -109,7 +149,7 @@ def _choose_style() -> None:
         QQuickStyle.setStyle("Fusion")
 
 
-def run(path: str | None) -> int:
+def run(path: str | None, *, sample_mode: bool = False) -> int:
     QGuiApplication.setApplicationName("Rewind")
     QGuiApplication.setApplicationDisplayName("Rewind")
     QGuiApplication.setDesktopFileName("rewind")
@@ -121,12 +161,35 @@ def run(path: str | None) -> int:
         QIcon.setThemeName("breeze")
     qapp.setWindowIcon(QIcon.fromTheme("document-revert"))
 
-    data = sample.build()
-    parts, select, notice = _resolve_start(path, data)
-    controller = Controller(data, parts, select, notice, _motion_factor())
+    sample_mode = sample_mode or os.environ.get("REWIND_SAMPLE") == "1"
+    if sample_mode:
+        data = sample.build()
+        src = SampleSource(data)
+        now = data.now
+        special = {(n,): i for n, i in (("Documents", "folder-documents"),
+                                        ("Pictures", "folder-pictures"),
+                                        ("Downloads", "folder-download"),
+                                        ("Music", "folder-music"),
+                                        ("Projects", "folder-development"))}
+    else:
+        from rewind.helperclient import Client
+        src = HomeSource(str(Path.home()), Client)
+        now = None
+        special = _special_icons(src.home)
+
+    parts, select, notice = resolve_start(path, src, sample_mode=sample_mode)
+    controller = Controller(src, Loader(), now=now, parts=parts, select=select, notice=notice,
+                            special_icons=special, motion_factor=_motion_factor(),
+                            sample_mode=sample_mode)
+    qapp.aboutToQuit.connect(controller.shutdown)
+
+    # Development aid: REWIND_AT=-4 starts that many points back from Now.
     if (at := os.environ.get("REWIND_AT")) is not None:
-        i = int(at)
-        controller.timeIndex = i if i >= 0 else len(data.snapshots) + 1 + i
+        def jump() -> None:
+            controller.snapshotsChanged.disconnect(jump)
+            i = int(at)
+            controller.timeIndex = i if i >= 0 else len(controller.snapshots) + i
+        controller.snapshotsChanged.connect(jump)
 
     engine = QQmlApplicationEngine()
     engine.warnings.connect(

@@ -16,11 +16,44 @@ Rectangle {
 
     ListModel { id: rows }
 
+    function rebuild() {
+        rows.clear()
+        for (const s of app.snapshots)
+            rows.append(s)
+        list.positionViewAtIndex(app.timeIndex, ListView.Contain)
+    }
+
+    // Shown when history can't be read; current files stay browsable.
+    Column {
+        id: problem
+        visible: app.historyProblem !== ""
+        anchors { left: parent.left; right: parent.right; top: parent.top }
+        anchors.margins: 18
+        anchors.leftMargin: 22
+        spacing: 8
+
+        ThemeIcon { name: "view-history"; size: 32; opacity: 0.55 }
+        Label {
+            width: parent.width
+            text: app.historyProblemTitle
+            color: Theme.text
+            font.weight: Font.DemiBold
+            wrapMode: Text.Wrap
+        }
+        Label {
+            width: parent.width
+            visible: text !== ""
+            text: app.historyProblemDetail
+            color: Theme.subtle
+            wrapMode: Text.Wrap
+        }
+    }
+
     ListView {
         id: list
         objectName: "timeline"
         anchors.fill: parent
-        anchors.topMargin: 18
+        anchors.topMargin: problem.visible ? problem.height + 36 : 18
         anchors.bottomMargin: 18
         anchors.leftMargin: 14
         anchors.rightMargin: 12
@@ -148,9 +181,10 @@ Rectangle {
         function onTimeChanged() { list.positionViewAtIndex(app.timeIndex, ListView.Contain) }
     }
 
-    Component.onCompleted: {
-        for (const s of app.snapshots)
-            rows.append(s)
-        list.positionViewAtIndex(app.timeIndex, ListView.Contain)
+    Connections {
+        target: app
+        function onSnapshotsChanged() { root.rebuild() }
     }
+
+    Component.onCompleted: rebuild()
 }

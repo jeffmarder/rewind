@@ -16,6 +16,7 @@ FocusScope {
     property string absentTitle
     property string absentDetail
     property string absentAction
+    property string absentIcon: "view-history"
     property bool isNow: true
 
     transformOrigin: Item.Top
@@ -64,6 +65,13 @@ FocusScope {
             font.weight: Font.DemiBold
             font.pointSize: Qt.application.font.pointSize * 1.1
             elide: Text.ElideRight
+        }
+        BusyIndicator {
+            // Only the page on screen shows it; outgoing pages are frozen.
+            visible: running
+            running: app.busy && page.StackView.status === StackView.Active
+            implicitWidth: 22
+            implicitHeight: 22
         }
         Label {
             text: page.itemCountText
@@ -209,7 +217,7 @@ FocusScope {
 
         ThemeIcon {
             Layout.alignment: Qt.AlignHCenter
-            name: page.folderState === "empty" ? "folder|inode-directory" : "view-history"
+            name: page.folderState === "empty" ? "folder|inode-directory" : page.absentIcon
             size: 64
             opacity: 0.55
         }

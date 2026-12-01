@@ -21,11 +21,13 @@ def main(argv: list[str] | None = None) -> int:
         nargs="?",
         help="file or folder to open (default: your home folder)",
     )
+    parser.add_argument("--sample", action="store_true",
+                        help="show built-in sample history instead of your snapshots")
     args = parser.parse_args(argv)
 
     from rewind.app import run
 
-    return run(args.path)
+    return run(args.path, sample_mode=args.sample)
 
 
 def snapshots(argv: list[str]) -> int:

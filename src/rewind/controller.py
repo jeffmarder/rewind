@@ -1,118 +1,186 @@
 """Application state exposed to QML: selected time, folder, entries, selection.
 
-The prototype runs on sample data (rewind.sample); the real provider will
-replace the tree walk with descriptor-relative directory listings.
+Folder contents come from a source (rewind.source) and are loaded by a
+loader (rewind.loader) off the UI thread. The previous view stays on screen
+until the new one is ready, so each change animates exactly once.
 """
 
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from datetime import datetime
 
-from PySide6.QtCore import Property, QMimeDatabase, QObject, Signal, Slot
+from PySide6.QtCore import Property, QMimeDatabase, QObject, QTimer, Signal, Slot
 
 from rewind import timefmt
-from rewind.sample import Node, Sample
-
-_FOLDER_ICONS = {
-    ("Documents",): "folder-documents",
-    ("Pictures",): "folder-pictures",
-    ("Downloads",): "folder-download",
-    ("Music",): "folder-music",
-    ("Projects",): "folder-development",
-}
+from rewind.source import Entry, SnapshotGone, SourceProblem
 
 _mime = QMimeDatabase()
 
 
-def _icon_for(node: Node, parent_parts: tuple[str, ...]) -> str:
-    if node.is_dir:
-        special = _FOLDER_ICONS.get(parent_parts + (node.name,))
-        return f"{special}|folder" if special else "folder"
-    mt = _mime.mimeTypeForFile(node.name, QMimeDatabase.MatchMode.MatchExtension)
+@dataclass(frozen=True)
+class Point:
+    number: int | None  # None = now
+    time: datetime
+
+
+def _file_icon(name: str) -> str:
+    mt = _mime.mimeTypeForFile(name, QMimeDatabase.MatchMode.MatchExtension)
     return f"{mt.iconName()}|{mt.genericIconName()}|unknown"
 
 
-def _size_text(n: int) -> str:
-    for unit in ("bytes", "KB", "MB", "GB"):
-        if n < 1024 or unit == "GB":
-            return f"{n} {unit}" if unit == "bytes" else f"{n:.1f} {unit}".replace(".0 ", " ")
+def _size_text(n: float) -> str:
+    for unit in ("bytes", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unit == "TB":
+            return f"{int(n)} {unit}" if unit == "bytes" else f"{n:.1f} {unit}".replace(".0 ", " ")
         n /= 1024
     return ""
 
 
+_PROBLEMS = {
+    "nohelper": ("Rewind isn’t fully installed",
+                 "Its helper for reading snapshots is missing, so only your current files "
+                 "are shown."),
+    "noconfig": ("Home snapshots aren’t set up",
+                 "This computer doesn’t take Snapper snapshots of your home folder, so there "
+                 "is no history to show yet."),
+    "denied": ("History isn’t available here",
+               "This session isn’t allowed to read snapshots, for example because it is "
+               "a remote login."),
+    "unavailable": ("History couldn’t be loaded", ""),
+}
+
+
 class Controller(QObject):
     timeChanged = Signal()
+    snapshotsChanged = Signal()
     folderChanged = Signal()
     contentChanged = Signal()
     selectionChanged = Signal()
+    busyChanged = Signal()
+    historyChanged = Signal()
+    hiddenChanged = Signal()
 
-    def __init__(self, sample: Sample, parts: list[str] | None = None,
-                 select: str | None = None, notice: str = "",
-                 motion_factor: float = 1.0) -> None:
+    def __init__(self, source, loader, *, now: datetime | None = None,
+                 parts: list[str] | None = None, select: str | None = None,
+                 notice: str = "", special_icons: dict | None = None,
+                 motion_factor: float = 1.0, sample_mode: bool = False) -> None:
         super().__init__()
-        self._s = sample
-        self._times: list[datetime | None] = [s.time for s in sample.snapshots] + [None]
-        self._index = len(self._times) - 1
+        self._source = source
+        self._loader = loader
+        self._now = now or datetime.now().astimezone()
+        self._points = [Point(None, self._now)]
+        self._index = 0
         self._parts: list[str] = list(parts or [])
         self._selection: list[str] = [select] if select else []
         self._notice = notice
+        self._special = special_icons or {}
         self._motion = motion_factor
-        self._snapshot_rows = self._build_rows()
-        self._recompute()
+        self._sample = sample_mode
+        self._show_hidden = False
+        self._problem = ""
+        self._problem_detail = ""
+        self._generation = 0
+        self._busy = False
+        self._view = {"state": "ok", "entries": [], "absent": _no_absent()}
+        self._rows = self._build_rows()
 
-    # ----- time -----------------------------------------------------------
+        self._busy_timer = QTimer(self, singleShot=True, interval=250)
+        self._busy_timer.timeout.connect(self._show_busy)
+        loader.finished.connect(self._on_result)
+        loader.submit("snapshots", 0, source.snapshots)
+        self._request_view()
 
-    def _time(self, i: int | None = None) -> datetime:
-        t = self._times[self._index if i is None else i]
-        return self._s.now if t is None else t
+    # ----- loading ----------------------------------------------------------
+
+    def _request_view(self) -> None:
+        self._generation += 1
+        points, index, parts = list(self._points), self._index, list(self._parts)
+        source, special = self._source, self._special
+        self._busy_timer.start()
+        self._loader.submit("view", self._generation,
+                            lambda: _load_view(source, points, index, parts, special, self._now))
+
+    def _show_busy(self) -> None:
+        if not self._busy:
+            self._busy = True
+            self.busyChanged.emit()
+
+    @Slot(str, int, object)
+    def _on_result(self, kind: str, generation: int, result) -> None:
+        if kind == "snapshots":
+            self._on_snapshots(result)
+        elif generation == self._generation:
+            self._busy_timer.stop()
+            if self._busy:
+                self._busy = False
+                self.busyChanged.emit()
+            if isinstance(result, Exception):
+                result = {"state": "absent", "entries": [],
+                          "absent": {**_no_absent(), "title": "This folder couldn’t be read",
+                                     "detail": str(result)}}
+            self._view = result
+            visible = {e["name"] for e in self._visible_entries()}
+            kept = [n for n in self._selection if n in visible]
+            self.contentChanged.emit()
+            if kept != self._selection:
+                self._selection = kept
+                self.selectionChanged.emit()
+
+    def _on_snapshots(self, result) -> None:
+        if isinstance(result, SourceProblem):
+            self._problem = result.kind
+            self._problem_detail = str(result)
+            self.historyChanged.emit()
+            return
+        if isinstance(result, Exception):
+            self._problem, self._problem_detail = "unavailable", str(result)
+            self.historyChanged.emit()
+            return
+        at_now = self._points[self._index].number is None
+        self._points = [Point(n, t) for n, t in result] + [Point(None, self._now)]
+        if at_now:
+            self._index = len(self._points) - 1
+        self._rows = self._build_rows()
+        self.snapshotsChanged.emit()
+        self.timeChanged.emit()
+        if not result:
+            self._problem, self._problem_detail = "noconfig", ""
+            self.historyChanged.emit()
+
+    # ----- time -------------------------------------------------------------
 
     def _build_rows(self) -> list[dict]:
-        now = self._s.now
         rows = []
-        for s in self._s.snapshots:
-            rows.append({
-                "label": timefmt.item_label(s.time, now),
-                "group": timefmt.group_label(s.time, now),
-                "isNow": False,
-                "number": s.number,
-            })
+        for p in self._points[:-1]:
+            rows.append({"label": timefmt.item_label(p.time, self._now),
+                         "group": timefmt.group_label(p.time, self._now),
+                         "isNow": False, "number": p.number})
         rows.append({"label": "Now", "group": "Today", "isNow": True, "number": 0})
         return rows
 
-    def _get_snapshots(self) -> list:
-        return self._snapshot_rows
-
-    def _get_time_index(self) -> int:
-        return self._index
-
     def _set_time_index(self, i: int) -> None:
-        i = max(0, min(int(i), len(self._times) - 1))
+        i = max(0, min(int(i), len(self._points) - 1))
         if i == self._index:
             return
         self._index = i
-        self._recompute()
-        visible = {e["name"] for e in self._entries}
-        kept = [n for n in self._selection if n in visible]
         self.timeChanged.emit()
-        self.contentChanged.emit()
-        if kept != self._selection:
-            self._selection = kept
-            self.selectionChanged.emit()
+        self._request_view()
 
     def _is_now(self) -> bool:
-        return self._times[self._index] is None
+        return self._points[self._index].number is None
 
     def _caption(self) -> str:
-        return "Now" if self._is_now() else timefmt.caption(self._time(), self._s.now)
+        return "Now" if self._is_now() else timefmt.caption(self._points[self._index].time, self._now)
 
     def _caption_detail(self) -> str:
         if self._is_now():
             return "Your current files"
-        return timefmt.relative(self._time(), self._s.now)
+        return timefmt.relative(self._points[self._index].time, self._now)
 
-    snapshots = Property("QVariantList", _get_snapshots, constant=True)
-    timeIndex = Property(int, _get_time_index, _set_time_index, notify=timeChanged)
+    snapshots = Property("QVariantList", lambda self: self._rows, notify=snapshotsChanged)
+    timeIndex = Property(int, lambda self: self._index, _set_time_index, notify=timeChanged)
     isNow = Property(bool, _is_now, notify=timeChanged)
     caption = Property(str, _caption, notify=timeChanged)
     captionDetail = Property(str, _caption_detail, notify=timeChanged)
@@ -127,83 +195,35 @@ class Controller(QObject):
 
     @Slot()
     def goNow(self) -> None:  # noqa: N802
-        self._set_time_index(len(self._times) - 1)
+        self._set_time_index(len(self._points) - 1)
 
-    # ----- folder ---------------------------------------------------------
+    # ----- history availability ----------------------------------------------
 
-    def _node_path(self, parts: list[str]) -> list[Node] | None:
-        nodes, node = [], self._s.root
-        for name in parts:
-            node = node.children.get(name)
-            if node is None or not node.is_dir:
-                return None
-            nodes.append(node)
-        return nodes
+    historyProblem = Property(str, lambda self: self._problem, notify=historyChanged)
+    historyProblemTitle = Property(
+        str, lambda self: _PROBLEMS.get(self._problem, ("", ""))[0], notify=historyChanged)
+    historyProblemDetail = Property(
+        str, lambda self: _PROBLEMS.get(self._problem, ("", ""))[1] or self._problem_detail,
+        notify=historyChanged)
 
-    def _path_exists_at(self, parts: list[str], t: datetime) -> bool:
-        nodes = self._node_path(parts)
-        return nodes is not None and all(n.exists_at(t) for n in nodes)
+    # ----- folder -----------------------------------------------------------
 
-    def _recompute(self) -> None:
-        t, now = self._time(), self._s.now
-        self._entries: list[dict] = []
-        self._absent = {"title": "", "detail": "", "action": "", "target": -1}
-        nodes = self._node_path(self._parts) or []
+    def _visible_entries(self) -> list[dict]:
+        if self._show_hidden:
+            return self._view["entries"]
+        return [e for e in self._view["entries"] if not e["name"].startswith(".")]
 
-        missing = next((n for n in nodes if not n.exists_at(t)), None)
-        if missing is not None:
-            self._state = "absent"
-            self._describe_absent(missing, t)
-            return
+    def _state(self) -> str:
+        state = self._view["state"]
+        if state == "ok" and not self._visible_entries():
+            return "empty"
+        return state
 
-        folder = nodes[-1] if nodes else self._s.root
-        folder_now = self._path_exists_at(self._parts, now)
-        for child in folder.children.values():
-            if not child.exists_at(t):
-                continue
-            exists_now = folder_now and child.exists_at(now)
-            historical = not self._is_now()
-            self._entries.append({
-                "name": child.name,
-                "isDir": child.is_dir,
-                "icon": _icon_for(child, tuple(self._parts)),
-                "existsNow": exists_now,
-                "deletedSince": historical and not exists_now,
-                "changedSince": historical and exists_now
-                and any(t < m <= now for m in child.modified),
-                "detail": (f"{sum(c.exists_at(t) for c in child.children.values())} items"
-                           if child.is_dir else _size_text(child.size)),
-            })
-        self._entries.sort(key=lambda e: (not e["isDir"], e["name"].casefold()))
-        self._state = "ok" if self._entries else "empty"
-
-    def _describe_absent(self, missing: Node, t: datetime) -> None:
-        here = self._index
-        has = [i for i in range(len(self._times)) if self._path_exists_at(self._parts, self._time(i))]
-        if missing.created > t:
-            target = next((i for i in has if i > here), -1)
-            title = f"“{missing.name}” didn’t exist yet"
-            detail = ("It first appears in the snapshot from "
-                      f"{timefmt.caption(self._time(target), self._s.now)}." if target >= 0 else "")
-            action = "Go to First Version"
-        else:
-            target = next((i for i in reversed(has) if i < here), -1)
-            title = (f"“{missing.name}” no longer exists" if self._is_now()
-                     else f"“{missing.name}” had been deleted by this time")
-            detail = ("The last snapshot that contains it is from "
-                      f"{timefmt.caption(self._time(target), self._s.now)}." if target >= 0 else "")
-            action = "Show Last Version"
-        self._absent = {"title": title, "detail": detail,
-                        "action": action if target >= 0 else "", "target": target}
-
-    def _get_entries(self) -> list:
-        return self._entries
-
-    def _get_state(self) -> str:
-        return self._state
-
-    def _segments(self) -> list:
-        return ["Home"] + self._parts
+    def _item_count(self) -> str:
+        if self._state() != "ok":
+            return ""
+        n = len(self._visible_entries())
+        return "1 item" if n == 1 else f"{n} items"
 
     def _folder_title(self) -> str:
         return self._parts[-1] if self._parts else "Home"
@@ -211,37 +231,34 @@ class Controller(QObject):
     def _folder_icon(self) -> str:
         if not self._parts:
             return "user-home"
-        return (_FOLDER_ICONS.get(tuple(self._parts)) or "folder") + "|folder"
+        return (self._special.get(tuple(self._parts)) or "folder") + "|folder"
 
-    def _folder_key(self) -> str:
-        return "/".join(self._parts)
+    def _absent(self, key: str):
+        return self._view["absent"][key]
 
-    def _item_count(self) -> str:
-        n = len(self._entries)
-        return "" if self._state != "ok" else ("1 item" if n == 1 else f"{n} items")
-
-    entries = Property("QVariantList", _get_entries, notify=contentChanged)
-    folderState = Property(str, _get_state, notify=contentChanged)
-    absentTitle = Property(str, lambda self: self._absent["title"], notify=contentChanged)
-    absentDetail = Property(str, lambda self: self._absent["detail"], notify=contentChanged)
-    absentAction = Property(str, lambda self: self._absent["action"], notify=contentChanged)
+    entries = Property("QVariantList", _visible_entries, notify=contentChanged)
+    folderState = Property(str, _state, notify=contentChanged)
+    absentTitle = Property(str, lambda self: self._absent("title"), notify=contentChanged)
+    absentDetail = Property(str, lambda self: self._absent("detail"), notify=contentChanged)
+    absentAction = Property(str, lambda self: self._absent("action"), notify=contentChanged)
+    absentIcon = Property(str, lambda self: self._absent("icon"), notify=contentChanged)
     itemCountText = Property(str, _item_count, notify=contentChanged)
-    pathSegments = Property("QVariantList", _segments, notify=folderChanged)
+    pathSegments = Property("QVariantList", lambda self: ["Home"] + self._parts, notify=folderChanged)
     folderTitle = Property(str, _folder_title, notify=folderChanged)
     folderIcon = Property(str, _folder_icon, notify=folderChanged)
-    folderKey = Property(str, _folder_key, notify=folderChanged)
+    folderKey = Property(str, lambda self: "/".join(self._parts), notify=folderChanged)
+    busy = Property(bool, lambda self: self._busy, notify=busyChanged)
 
     def _set_parts(self, parts: list[str], select: list[str] | None = None) -> None:
         self._parts = parts
         self._selection = select or []
-        self._recompute()
         self.folderChanged.emit()
-        self.contentChanged.emit()
         self.selectionChanged.emit()
+        self._request_view()
 
     @Slot(str)
     def openEntry(self, name: str) -> None:  # noqa: N802
-        entry = next((e for e in self._entries if e["name"] == name), None)
+        entry = next((e for e in self._view["entries"] if e["name"] == name), None)
         if entry is None:
             return
         if entry["isDir"]:
@@ -257,20 +274,26 @@ class Controller(QObject):
     @Slot(int)
     def goToDepth(self, depth: int) -> None:  # noqa: N802
         if 0 <= depth < len(self._parts):
-            came_from = self._parts[depth]
-            self._set_parts(self._parts[:depth], [came_from])
+            self._set_parts(self._parts[:depth], [self._parts[depth]])
 
     @Slot()
     def followAbsentAction(self) -> None:  # noqa: N802
-        if self._absent["target"] >= 0:
-            self._set_time_index(self._absent["target"])
+        target = self._absent("target")
+        if target >= 0:
+            self._set_time_index(target)
 
-    # ----- selection ------------------------------------------------------
+    def _set_show_hidden(self, value: bool) -> None:
+        if value != self._show_hidden:
+            self._show_hidden = bool(value)
+            self.hiddenChanged.emit()
+            self.contentChanged.emit()
 
-    def _get_selection(self) -> list:
-        return self._selection
+    showHidden = Property(bool, lambda self: self._show_hidden, _set_show_hidden,
+                          notify=hiddenChanged)
 
-    selection = Property("QVariantList", _get_selection, notify=selectionChanged)
+    # ----- selection --------------------------------------------------------
+
+    selection = Property("QVariantList", lambda self: self._selection, notify=selectionChanged)
     selectionCount = Property(int, lambda self: len(self._selection), notify=selectionChanged)
 
     @Slot(str)
@@ -288,7 +311,7 @@ class Controller(QObject):
 
     @Slot()
     def selectAll(self) -> None:  # noqa: N802
-        self._selection = [e["name"] for e in self._entries]
+        self._selection = [e["name"] for e in self._visible_entries()]
         self.selectionChanged.emit()
 
     @Slot()
@@ -299,23 +322,97 @@ class Controller(QObject):
 
     @Slot(result="QVariantMap")
     def restorePlan(self) -> dict:  # noqa: N802
-        """Describe what Restore would do. The prototype never writes files."""
-        chosen = [e for e in self._entries if e["name"] in self._selection]
+        """Describe what Restore would do. Nothing is written yet."""
+        chosen = [e for e in self._visible_entries() if e["name"] in self._selection]
         conflicts = [e["name"] for e in chosen if e["existsNow"] and not e["isDir"]]
         keep_both = ""
         if len(conflicts) == 1:
             stem, ext = os.path.splitext(conflicts[0])
-            keep_both = f"{stem} ({timefmt.short_stamp(self._time())}){ext}"
-        return {
-            "names": [e["name"] for e in chosen],
-            "count": len(chosen),
-            "conflicts": conflicts,
-            "keepBothName": keep_both,
-            "folder": self._folder_title(),
-            "when": self._caption(),
-        }
+            keep_both = f"{stem} ({timefmt.short_stamp(self._points[self._index].time)}){ext}"
+        return {"names": [e["name"] for e in chosen], "count": len(chosen),
+                "conflicts": conflicts, "keepBothName": keep_both,
+                "folder": self._folder_title(), "when": self._caption()}
 
-    # ----- misc -----------------------------------------------------------
+    # ----- misc -------------------------------------------------------------
 
     notice = Property(str, lambda self: self._notice, constant=True)
     motionFactor = Property(float, lambda self: self._motion, constant=True)
+    sampleMode = Property(bool, lambda self: self._sample, constant=True)
+
+    def shutdown(self) -> None:
+        source = self._source
+        self._loader.stop(then=source.close)
+
+
+# ----- worker-side view computation (runs on the loader thread) ---------------
+
+def _no_absent() -> dict:
+    return {"title": "", "detail": "", "action": "", "target": -1, "icon": "view-history"}
+
+
+def _load_view(source, points: list[Point], index: int, parts: list[str],
+               special: dict, now: datetime) -> dict:
+    point = points[index]
+    try:
+        historical = source.listdir(point.number, parts)
+    except SnapshotGone:
+        return {"state": "absent", "entries": [], "absent": {
+            **_no_absent(), "icon": "dialog-warning",
+            "title": "This snapshot is no longer available",
+            "detail": "Snapper may have removed it during its regular cleanup.",
+            "action": "Back to Now", "target": len(points) - 1}}
+    except PermissionError:
+        return {"state": "absent", "entries": [], "absent": {
+            **_no_absent(), "icon": "object-locked",
+            "title": "You couldn’t open this folder at this time",
+            "detail": "Its permissions at the time didn’t allow it."}}
+    except (FileNotFoundError, NotADirectoryError):
+        return {"state": "absent", "entries": [],
+                "absent": _describe_absent(source, points, index, parts, now)}
+
+    try:
+        live = {e.name: e for e in source.listdir(None, parts)} if point.number is not None else None
+    except (OSError, SnapshotGone):
+        live = {}
+    entries = [_entry_dict(e, live, special, parts) for e in historical]
+    entries.sort(key=lambda e: (not e["isDir"], e["name"].casefold()))
+    return {"state": "ok", "entries": entries, "absent": _no_absent()}
+
+
+def _entry_dict(e: Entry, live: dict | None, special: dict, parts: list[str]) -> dict:
+    now_entry = None if live is None else live.get(e.name)
+    exists_now = live is None or (now_entry is not None and now_entry.is_dir == e.is_dir)
+    changed = (live is not None and exists_now and not e.is_dir
+               and (now_entry.size != e.size or int(now_entry.mtime) != int(e.mtime)))
+    if e.is_dir:
+        icon = (special.get(tuple(parts) + (e.name,)) or "folder") + "|folder"
+        detail = "Folder"
+    elif e.is_link:
+        icon, detail = "inode-symlink|" + _file_icon(e.name), "Link"
+    else:
+        icon, detail = _file_icon(e.name), _size_text(e.size)
+    return {"name": e.name, "isDir": e.is_dir, "isLink": e.is_link, "icon": icon,
+            "existsNow": exists_now, "deletedSince": live is not None and not exists_now,
+            "changedSince": bool(changed), "detail": detail}
+
+
+def _describe_absent(source, points: list[Point], index: int, parts: list[str],
+                     now: datetime) -> dict:
+    name = parts[-1] if parts else "Home"
+    is_now = points[index].number is None
+    earlier = next((i for i in range(index - 1, -1, -1) if source.has_dir(points[i].number, parts)), -1)
+    if earlier >= 0:
+        title = f"“{name}” no longer exists" if is_now else f"“{name}” had been deleted by this time"
+        detail = f"The last snapshot that contains it is from {timefmt.caption(points[earlier].time, now)}."
+        return {**_no_absent(), "title": title, "detail": detail,
+                "action": "Show Last Version", "target": earlier}
+    later = next((i for i in range(index + 1, len(points)) if source.has_dir(points[i].number, parts)), -1)
+    if later >= 0:
+        when = "now" if points[later].number is None else \
+            f"in the snapshot from {timefmt.caption(points[later].time, now)}"
+        return {**_no_absent(), "title": f"“{name}” didn’t exist yet",
+                "detail": f"It first appears {when}.",
+                "action": "Go to First Version" if points[later].number is not None else "Back to Now",
+                "target": later}
+    return {**_no_absent(), "title": f"“{name}” isn’t in any snapshot",
+            "detail": "It may have existed only between snapshots."}

@@ -32,6 +32,7 @@ Item {
             absentTitle: app.absentTitle,
             absentDetail: app.absentDetail,
             absentAction: app.absentAction,
+            absentIcon: app.absentIcon,
             isNow: app.isNow
         }
         const hadFocus = stack.currentItem && stack.currentItem.activeFocus
@@ -149,8 +150,8 @@ Item {
     Connections {
         target: app
         function onContentChanged() {
-            if (app.folderKey !== root.lastKey)
-                root.mode = "fade"
+            if (app.folderKey !== root.lastKey || app.timeIndex === root.lastTime)
+                root.mode = "fade"      // folder change, or a refresh such as hidden files
             else
                 root.mode = app.timeIndex < root.lastTime ? "back" : "forward"
             root.lastKey = app.folderKey
