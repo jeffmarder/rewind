@@ -35,13 +35,25 @@ Rectangle {
         color: Theme.hairline
     }
 
+    // ----- searching -------------------------------------------------------
+    Label {
+        textFormat: Text.PlainText  // names are never markup
+        anchors.verticalCenter: parent.verticalCenter
+        x: 18
+        width: parent.width - 36
+        visible: win.searching
+        color: Theme.subtle
+        elide: Text.ElideRight
+        text: qsTr("↑ ↓ choose  ·  Enter opens it at the right time  ·  The timeline shows its history; click a moment to go there  ·  Esc closes")
+    }
+
     // ----- folder ----------------------------------------------------------
     RowLayout {
         anchors.fill: parent
         anchors.leftMargin: 18
         anchors.rightMargin: 18
         spacing: 10
-        visible: !app.fileMode
+        visible: !app.fileMode && !win.searching
 
         Label {
             textFormat: Text.PlainText  // names are never markup
@@ -95,7 +107,7 @@ Rectangle {
         anchors.leftMargin: 18
         anchors.rightMargin: 18
         spacing: 10
-        visible: app.fileMode
+        visible: app.fileMode && !win.searching
 
         Label {
             textFormat: Text.PlainText  // names are never markup

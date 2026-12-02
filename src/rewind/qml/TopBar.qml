@@ -6,8 +6,22 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 Rectangle {
+    id: bar
     implicitHeight: 52
     color: Theme.window
+
+    readonly property string searchText: searchField.text
+
+    function focusSearch(initial) {
+        if (initial)
+            searchField.text += initial
+        searchField.forceActiveFocus()
+        searchField.cursorPosition = searchField.text.length
+    }
+    function clearSearch() {
+        searchField.text = ""
+        searchField.focus = false
+    }
 
     RowLayout {
         anchors.fill: parent
@@ -72,6 +86,53 @@ Rectangle {
         }
 
         Item { Layout.fillWidth: true }
+
+        // Search the names of every file, now and in every snapshot. Typing
+        // anywhere in the window starts here too.
+        TextField {
+            id: searchField
+            Layout.preferredWidth: 300
+            Layout.rightMargin: 6
+            placeholderText: qsTr("Search every version…")
+            leftPadding: 32
+            rightPadding: clear.visible ? 30 : 10
+            selectByMouse: true
+            Accessible.name: qsTr("Search files in every snapshot")
+
+            onActiveFocusChanged: if (activeFocus && !win.searching) win.startSearch("")
+            onTextChanged: if (win.searching) win.searchTextChanged(text)
+            Keys.onUpPressed: win.moveSearch(-1)
+            Keys.onDownPressed: win.moveSearch(1)
+            Keys.onReturnPressed: win.acceptSearch()
+            Keys.onEnterPressed: win.acceptSearch()
+            Keys.onPressed: event => {
+                if (event.key === Qt.Key_PageDown) { win.moveSearch(8); event.accepted = true }
+                else if (event.key === Qt.Key_PageUp) { win.moveSearch(-8); event.accepted = true }
+            }
+
+            ThemeIcon {
+                name: "search|edit-find"
+                size: 16
+                x: 10
+                anchors.verticalCenter: parent.verticalCenter
+                opacity: 0.7
+            }
+            ToolButton {
+                id: clear
+                visible: searchField.text !== ""
+                icon.name: "edit-clear"
+                icon.width: 16
+                icon.height: 16
+                width: 26
+                height: 26
+                anchors.right: parent.right
+                anchors.rightMargin: 3
+                anchors.verticalCenter: parent.verticalCenter
+                focusPolicy: Qt.NoFocus
+                Accessible.name: qsTr("Clear search")
+                onClicked: { searchField.text = ""; searchField.forceActiveFocus() }
+            }
+        }
 
         ToolButton {
             visible: !app.fileMode

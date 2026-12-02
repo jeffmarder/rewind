@@ -89,9 +89,11 @@ Rectangle {
                 } else if (event.key === Qt.Key_Home) {
                     app.versionIndex = 0
                     event.accepted = true
-                } else if (event.key === Qt.Key_P) {
+                } else if (event.key === Qt.Key_P && !(event.modifiers & Qt.ShiftModifier)) {
                     app.togglePin()
                     event.accepted = true
+                } else {
+                    win.typeToSearch(event)
                 }
             }
 

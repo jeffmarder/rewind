@@ -164,6 +164,8 @@ Rectangle {
             } else if (event.key === Qt.Key_Home) {
                 app.timeIndex = 0
                 event.accepted = true
+            } else {
+                win.typeToSearch(event)
             }
         }
 
@@ -303,6 +305,12 @@ Rectangle {
                 anchors.fill: parent
                 hoverEnabled: true
                 onClicked: {
+                    if (win.searchPath !== "") {
+                        // Searching: go to the highlighted result at this time.
+                        app.showSearchItemAt(win.searchPath, row.index)
+                        win.endSearch()
+                        return
+                    }
                     list.forceActiveFocus()
                     app.timeIndex = row.index
                 }

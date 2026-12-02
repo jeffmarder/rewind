@@ -38,6 +38,16 @@ helper guarantees, what it deliberately does not, and how to report problems.
   require a password (below).
 - **Root.** Anyone with root can read all snapshots anyway.
 
+**The search index**
+
+Searching builds an index of file and folder *names* (with their sizes and
+modification times, never contents) from your home folder and its snapshots,
+in `~/.cache/rewind/search-v3.sqlite`. It is created readable only by you,
+in a folder only you can open, and hidden folders are not indexed. Names
+seen only in snapshots that Snapper has since removed are dropped the next
+time you search. Deleting the file is always safe; it is rebuilt on the next
+search.
+
 ## How the helper works
 
 - Activated on demand over the system D-Bus; exits when idle. Each call is

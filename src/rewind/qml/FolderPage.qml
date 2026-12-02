@@ -130,6 +130,7 @@ FocusScope {
         Keys.onReturnPressed: if (currentIndex >= 0) app.openEntry(page.entries[currentIndex].name)
         Keys.onEnterPressed: if (currentIndex >= 0) app.openEntry(page.entries[currentIndex].name)
         Keys.onSpacePressed: if (currentIndex >= 0) app.toggle(page.entries[currentIndex].name)
+        Keys.onPressed: event => win.typeToSearch(event)
 
         delegate: Item {
             id: tile

@@ -35,6 +35,47 @@ ApplicationWindow {
             app.restore(policy || "keep-both")
     }
 
+    // ----- search ----------------------------------------------------------
+    property bool searching: false
+    readonly property string searchPath: searching && searchPanel.currentResult
+                                         ? searchPanel.currentResult.path : ""
+
+    function startSearch(initial) {
+        if (!searching) {
+            searching = true
+            app.startSearch()
+            app.setSearch(topBar.searchText + (initial || ""), searchPanel.here)
+        }
+        topBar.focusSearch(initial)
+    }
+    function searchTextChanged(text) { app.setSearch(text, searchPanel.here) }
+    function moveSearch(delta) { searchPanel.move(delta) }
+    function acceptSearch() {
+        if (searchPanel.currentResult)
+            openResult(searchPanel.currentResult.path)
+    }
+    function openResult(path) {
+        app.openSearchResult(path)
+        endSearch()
+    }
+    function endSearch() {
+        if (!searching)
+            return
+        searching = false
+        topBar.clearSearch()
+        app.endSearch()
+        Qt.callLater(() => app.fileMode ? versionTimeline.focusList() : stage.focusContent())
+    }
+    // Typing a letter anywhere starts a search with it, as in a file manager.
+    function typeToSearch(event) {
+        const t = event.text
+        if (t.length === 1 && t > " " && t !== "\x7f"
+                && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+            startSearch(t)
+            event.accepted = true
+        }
+    }
+
     function restoreWithPlan(plan) {
         if (!plan || plan.count === 0)
             return
@@ -83,6 +124,7 @@ ApplicationWindow {
         spacing: 0
 
         TopBar {
+            id: topBar
             Layout.fillWidth: true
         }
 
@@ -116,6 +158,16 @@ ApplicationWindow {
                     Behavior on opacity { NumberAnimation { duration: Theme.ms(240); easing.type: Easing.OutCubic } }
                     Behavior on scale { NumberAnimation { duration: Theme.ms(300); easing.type: Easing.OutCubic } }
                 }
+                SearchPanel {
+                    id: searchPanel
+                    anchors.fill: parent
+                    query: topBar.searchText
+                    opacity: win.searching ? 1 : 0
+                    visible: opacity > 0
+                    Behavior on opacity { NumberAnimation { duration: Theme.ms(160) } }
+                    onScopeChanged: app.setSearch(topBar.searchText, here)
+                    onChosen: path => win.openResult(path)
+                }
             }
 
             Item {
@@ -124,14 +176,16 @@ ApplicationWindow {
                 Layout.preferredWidth: 240
                 Layout.fillHeight: true
 
+                // While searching, the snapshot timeline shows the highlighted
+                // result's life, even over a file's versions.
                 Timeline {
                     anchors.fill: parent
-                    visible: !app.fileMode
+                    visible: !app.fileMode || win.searching
                 }
                 VersionTimeline {
                     id: versionTimeline
                     anchors.fill: parent
-                    visible: app.fileMode
+                    visible: app.fileMode && !win.searching
                 }
             }
         }
@@ -160,15 +214,17 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Up"; onActivated: app.earlier() }
     Shortcut { sequence: "Ctrl+Down"; onActivated: app.later() }
     Shortcut { sequence: "Ctrl+End"; onActivated: app.goNow() }
-    Shortcut { sequences: ["Alt+Up", "Backspace"]; onActivated: app.goUp() }
+    Shortcut { sequences: ["Alt+Up", "Backspace"]; enabled: !win.searching; onActivated: app.goUp() }
     Shortcut {
         sequence: "Escape"
-        enabled: app.fileMode || !app.isNow
+        enabled: !win.searching && (app.fileMode || !app.isNow)
         onActivated: app.fileMode ? app.closeVersions() : app.goNow()
     }
+    Shortcut { sequence: "Escape"; enabled: win.searching; onActivated: win.endSearch() }
+    Shortcut { sequences: [StandardKey.Find, "/"]; enabled: !win.searching; onActivated: win.startSearch("") }
     Shortcut { sequence: "Ctrl+O"; onActivated: app.openShown() }
     Shortcut { sequence: "Ctrl+P"; enabled: app.fileMode; onActivated: app.togglePin() }
-    Shortcut { sequence: StandardKey.SelectAll; enabled: !app.fileMode; onActivated: app.selectAll() }
+    Shortcut { sequence: StandardKey.SelectAll; enabled: !app.fileMode && !win.searching; onActivated: app.selectAll() }
     Shortcut {
         sequences: ["Ctrl+H", "Alt+."]
         enabled: !app.fileMode

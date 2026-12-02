@@ -60,6 +60,38 @@ def _open_parts(base_fd: int, parts: list[str]) -> int:
     return safeopen.open_dir(base_fd, "/".join(parts) if parts else ".")
 
 
+def _walk_fd(dir_fd: int, prefix: str, dev: int):
+    """Everything under an open directory, as (relative path, is_dir, size or
+    None for folders, mtime_ns). Hidden folders are listed but not entered, symlinks are never
+    followed, and other filesystems (mounts, nested subvolumes) are skipped."""
+    subdirs = []
+    try:
+        it = os.scandir(dir_fd)
+    except OSError:
+        return
+    with it:
+        for de in it:
+            try:
+                st = de.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            path = prefix + de.name
+            is_dir = stat.S_ISDIR(st.st_mode)
+            yield path, is_dir, None if is_dir else st.st_size, st.st_mtime_ns
+            if is_dir and not de.name.startswith(".") and st.st_dev == dev:
+                subdirs.append(de.name)
+    for name in subdirs:
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                         dir_fd=dir_fd)
+        except OSError:
+            continue
+        try:
+            yield from _walk_fd(fd, prefix + name + "/", dev)
+        finally:
+            os.close(fd)
+
+
 class HomeSource:
     """The user's live home plus its snapshots, read through the helper."""
 
@@ -137,6 +169,15 @@ class HomeSource:
         return self.has_dir(None, parts)
 
     # -- opening and comparing ----------------------------------------------
+
+    def fork(self) -> "HomeSource":
+        """An independent source for another thread (its own helper connection)."""
+        return HomeSource(self.home, self._client_factory)
+
+    def walk(self, number: int | None):
+        """Every item in the home folder at one time; see _walk_fd."""
+        base = self._base_fd(number)
+        yield from _walk_fd(base, "", os.fstat(base).st_dev)
 
     def entry(self, number: int | None, parts: list[str], name: str) -> Entry | None:
         """One item of a folder at one time, or None if it wasn't there."""
@@ -319,6 +360,17 @@ class SampleSource:
                 mtime = max(changes).astimezone(timezone.utc).timestamp()
                 out.append(Entry(c.name, c.is_dir, False, 0 if c.is_dir else c.size, mtime))
         return out
+
+    def fork(self) -> "SampleSource":
+        return self   # immutable data: safe to share between threads
+
+    def walk(self, number: int | None):
+        def visit(parts, prefix):
+            for e in sorted(self.listdir(number, parts), key=lambda e: e.name):
+                yield (prefix + e.name, e.is_dir, None if e.is_dir else e.size, int(e.mtime * 1e9))
+                if e.is_dir and not e.name.startswith("."):
+                    yield from visit(parts + [e.name], prefix + e.name + "/")
+        yield from visit([], "")
 
     def entry(self, number: int | None, parts: list[str], name: str) -> Entry | None:
         try:

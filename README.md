@@ -39,6 +39,10 @@ folder or file in Dolphin, step back through time, and restore what you lost.
   cards. Each one shows its changes marked in place, and pinning a version
   compares every other version with it. Identical versions are grouped and
   verified.
+- **Find anything, even if it's gone.** Start typing and Rewind searches the
+  names of your files now and in every snapshot, with deleted files listed
+  separately. The timeline shows each result's history as you move through
+  them, and Enter opens a file at the right version.
 - **Restore without fear.** Restores are instant on Btrfs (reflink copies)
   and never overwrite anything silently. Keep both versions, or replace the
   current one, which moves it to the Trash. Undo is one click away.
@@ -122,6 +126,7 @@ rewind --sample            # explore with built-in sample data, no setup needed
 | Enter, double-click | Open a folder, or show every version of a file |
 | Ctrl+O | Open the file on screen in its app (a read-only copy for old versions) |
 | Ctrl+P | Pin the version on screen to compare the others with it |
+| Ctrl+F, /, or just type | Search file names, now and in every snapshot |
 | Backspace, Alt+↑ | Up one folder |
 | Ctrl+H, Alt+. | Show hidden files |
 | Ctrl+A | Select all |

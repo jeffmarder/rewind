@@ -80,6 +80,8 @@ class Controller(QObject):
     versionChanged = Signal()                # selected or pinned version
     versionFaceReady = Signal("QVariantMap")  # one version's card contents
     lifelineChanged = Signal()
+    searchChanged = Signal()                  # results or status
+    _indexProgress = Signal(int, int)         # from the indexing thread
     message = Signal("QVariantMap")          # a brief notice for the toast
     onlyChangesChanged = Signal()
 
@@ -87,7 +89,7 @@ class Controller(QObject):
                  parts: list[str] | None = None, select: str | None = None,
                  notice: str = "", special_icons: dict | None = None,
                  motion_factor: float = 1.0, sample_mode: bool = False,
-                 sample_badge: bool | None = None) -> None:
+                 sample_badge: bool | None = None, index_path: str | None = None) -> None:
         super().__init__()
         self._source = source
         self._loader = loader
@@ -124,6 +126,21 @@ class Controller(QObject):
         self._lifeline: dict = {}
         self._life_key: tuple | None = None
         self._life_gen = 0
+        # Search: built on first use (see rewind.search).
+        self._index_path = index_path
+        self._search_index = None
+        self._index_loader = self._query_loader = None
+        self._index_source = None
+        self._index_tmp = None
+        self._indexing = False
+        self._search_stopping = False
+        self._search_text = ""
+        self._search_base = ""
+        self._search_gen = 0
+        self._search_results: list[dict] = []
+        self._search_status = ""
+        self._search_ready = False
+        self._indexProgress.connect(self._on_index_progress)
 
         self._busy_timer = QTimer(self, singleShot=True, interval=250)
         self._busy_timer.timeout.connect(self._show_busy)
@@ -164,6 +181,17 @@ class Controller(QObject):
             self._on_checksums(result)
         elif kind == "versions":
             self._on_versions(generation, result)
+        elif kind == "index":
+            self._on_indexed(result)
+        elif kind == "search":
+            if generation == self._search_gen:
+                if isinstance(result, Exception):
+                    self._search_results = []
+                    self._search_status = f"Search failed: {result}"
+                else:
+                    self._search_results = result
+                self._search_ready = True
+                self.searchChanged.emit()
         elif kind == "lifeline":
             if generation == self._life_gen:
                 self._lifeline = {} if isinstance(result, Exception) else result
@@ -458,11 +486,16 @@ class Controller(QObject):
 
     # ----- the selected item's lifeline -------------------------------------
 
-    def _request_lifeline(self, *, force: bool = False) -> None:
-        """When one item is selected, find where it existed and changed across
-        the timeline (one lookup per snapshot, by size and modification time)."""
-        name = self._selection[0] if len(self._selection) == 1 else None
-        key = (tuple(self._parts), name, len(self._points)) if name else None
+    def _request_lifeline(self, *, force: bool = False, target: tuple | None = None) -> None:
+        """When one item is selected (or a search result is hovered: ``target``
+        = (parts, name)), find where it existed and changed across the timeline
+        (one lookup per snapshot, by size and modification time)."""
+        if target is not None:
+            parts, name = list(target[0]), target[1]
+        else:
+            parts = list(self._parts)
+            name = self._selection[0] if len(self._selection) == 1 else None
+        key = (tuple(parts), name, len(self._points)) if name else None
         if key == self._life_key and not force:
             return
         self._life_key = key
@@ -472,7 +505,7 @@ class Controller(QObject):
                 self._lifeline = {}
                 self.lifelineChanged.emit()
             return
-        points, parts, source, now = list(self._points), list(self._parts), self._source, self._now
+        points, source, now = list(self._points), self._source, self._now
 
         def job():
             return _lifeline(name, [source.entry(p.number, parts, name) for p in points],
@@ -480,6 +513,131 @@ class Controller(QObject):
         self._loader.submit("lifeline", self._life_gen, job)
 
     lifeline = Property("QVariantMap", lambda self: self._lifeline, notify=lifelineChanged)
+
+    # ----- search ------------------------------------------------------------
+
+    @Slot()
+    def startSearch(self) -> None:  # noqa: N802
+        """The search field opened: make sure the index exists and is up to date
+        (current files first, then any new snapshots, in the background)."""
+        if self._search_index is None:
+            from rewind import search
+            path = self._index_path
+            if path is None and self._sample:
+                import tempfile
+                self._index_tmp = tempfile.TemporaryDirectory(prefix="rewind-search-")
+                path = os.path.join(self._index_tmp.name, "sample.sqlite")
+            try:
+                if path is None:
+                    path = search.default_path()
+                    search.remove_old_versions(path)
+                self._search_index = search.Index(path, self._source.home)
+            except Exception as e:  # noqa: BLE001 - unwritable cache, corrupt file, ...
+                self._search_status = f"Search isn’t available: {e}"
+                self.searchChanged.emit()
+                return
+            self._index_loader, self._query_loader = type(self._loader)(), type(self._loader)()
+            self._index_loader.finished.connect(self._on_result)
+            self._query_loader.finished.connect(self._on_result)
+        if self._indexing:
+            return
+        self._indexing = True
+        index, progress = self._search_index, self._indexProgress
+
+        def job():
+            if self._index_source is None:
+                self._index_source = self._source.fork()   # this thread's own connection
+            index.update(self._index_source, progress=progress.emit,
+                         stop=lambda: self._search_stopping)
+            return True
+        self._index_loader.submit("index", 0, job)
+
+    def _on_index_progress(self, done: int, total: int) -> None:
+        self._search_status = f"Searching your snapshots… {done} of {total}" if done < total else ""
+        self.searchChanged.emit()
+        self._run_search()      # results improve as history is added
+
+    def _on_indexed(self, result) -> None:
+        self._indexing = False
+        self._search_status = f"Search isn’t complete: {result}" if isinstance(result, Exception) else ""
+        self.searchChanged.emit()
+        self._run_search()
+
+    @Slot(str, bool)
+    def setSearch(self, text: str, here: bool) -> None:  # noqa: N802
+        """Find as you type: names containing every word of ``text``, everywhere
+        or (``here``) in the current folder. With no text: recently deleted."""
+        self._search_text = text
+        self._search_base = "/".join(self._parts) if here else ""
+        self._run_search()
+
+    def _run_search(self) -> None:
+        if self._search_index is None or self._query_loader is None:
+            return
+        from rewind import search
+        self._search_gen += 1
+        index, text, base, hidden, now = (self._search_index, self._search_text, self._search_base,
+                                          self._show_hidden, self._now)
+
+        def job():
+            rows = index.search(text, base, show_hidden=hidden) if text.strip() \
+                else index.recently_deleted(base, show_hidden=hidden)
+            rows = [search.describe(r, now, icon=_file_icon) for r in rows]
+            rows.sort(key=lambda r: r["section"] != "now")   # stable: rank order within each
+            return rows
+        self._query_loader.submit("search", self._search_gen, job)
+
+    @Slot(str)
+    def previewLifeline(self, path: str) -> None:  # noqa: N802
+        """Light up the timeline for a search result (a path from the home folder)."""
+        parts = path.split("/")
+        self._request_lifeline(target=(parts[:-1], parts[-1]))
+
+    @Slot()
+    def endSearch(self) -> None:  # noqa: N802
+        self._request_lifeline(force=True)   # back to the selection's lifeline
+
+    def _point_index_at(self, t: int) -> int:
+        """The timeline index of the snapshot taken at epoch ``t`` (else the latest before)."""
+        best = 0
+        for i, p in enumerate(self._points[:-1]):
+            if int(p.time.timestamp()) <= t:
+                best = i
+        return best
+
+    def _go_to_item(self, path: str, index: int | None) -> tuple[list[str], str]:
+        parts = path.split("/")
+        name = parts.pop()
+        if self._file is not None:
+            self._leave_file_mode()
+        if index is not None:
+            self._index = max(0, min(index, len(self._points) - 1))
+            self.timeChanged.emit()
+        self._set_parts(parts, [name])
+        return parts, name
+
+    @Slot(str)
+    def openSearchResult(self, path: str) -> None:  # noqa: N802
+        """Enter on a result: a folder opens (at its last snapshot if it's gone);
+        a file shows its versions (a deleted one from its last snapshot)."""
+        row = next((r for r in self._search_results if r["path"] == path), None)
+        gone = row is not None and not row["existsNow"] and row["lastSeen"]
+        index = self._point_index_at(row["lastSeen"]) if gone else None
+        if row is not None and row["isDir"]:
+            parts, name = self._go_to_item(path, index if gone else len(self._points) - 1)
+            self._set_parts(parts + [name])
+        else:
+            _, name = self._go_to_item(path, index)
+            self.openVersions(name)
+
+    @Slot(str, int)
+    def showSearchItemAt(self, path: str, index: int) -> None:  # noqa: N802
+        """A click on the lit timeline while searching: that item's folder at that time."""
+        self._go_to_item(path, index)
+
+    searchResults = Property("QVariantList", lambda self: self._search_results, notify=searchChanged)
+    searchStatus = Property(str, lambda self: self._search_status, notify=searchChanged)
+    searchReady = Property(bool, lambda self: self._search_ready, notify=searchChanged)
 
     # ----- file mode: one file's versions -------------------------------------
 
@@ -809,7 +967,19 @@ class Controller(QObject):
 
     def shutdown(self) -> None:
         source = self._source
+        self._search_stopping = True
+        index = self._search_index
+        if self._query_loader is not None:
+            self._query_loader.stop(then=index.close)
+        if self._index_loader is not None:
+            def close_index() -> None:
+                index.close()
+                if self._index_source is not None and self._index_source is not source:
+                    self._index_source.close()
+            self._index_loader.stop(then=close_index)
         self._loader.stop(then=source.close)
+        if self._index_tmp is not None:
+            self._index_tmp.cleanup()
 
 
 def _summarise(outcomes) -> dict:
