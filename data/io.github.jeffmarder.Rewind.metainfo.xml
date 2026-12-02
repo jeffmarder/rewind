@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 Jeff Marder -->
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="desktop-application">
+  <id>io.github.jeffmarder.Rewind</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>Rewind</name>
+  <summary>Browse and restore earlier versions of your files</summary>
+  <developer id="io.github.jeffmarder">
+    <name>Jeff Marder</name>
+  </developer>
+
+  <description>
+    <p>
+      Rewind lets you step back through the snapshots your system already takes
+      of your home folder, see your files as they were, and bring back the ones
+      you need. It works with Snapper on Btrfs and is made for KDE Plasma.
+    </p>
+    <ul>
+      <li>Flip back through time in any folder: deleted files reappear, and changed ones are marked</li>
+      <li>See every version of a file as a deck of cards, with each change highlighted</li>
+      <li>Search file names now and in every snapshot, including files you deleted</li>
+      <li>Compare a version with the current one: text differences, images side by side, checksums</li>
+      <li>Restore safely: keep both copies or replace the current one, which goes to the Trash, with Undo</li>
+    </ul>
+    <p>
+      Rewind only shows your own files and never changes your snapshots. It does
+      not take snapshots itself: set up Snapper for your home folder first.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.jeffmarder.Rewind.desktop</launchable>
+  <provides>
+    <binary>rewind</binary>
+  </provides>
+
+  <url type="homepage">https://github.com/jeffmarder/rewind</url>
+  <url type="bugtracker">https://github.com/jeffmarder/rewind/issues</url>
+  <url type="vcs-browser">https://github.com/jeffmarder/rewind</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>A folder at an earlier time, with deleted and changed files marked</caption>
+      <image>https://raw.githubusercontent.com/jeffmarder/rewind/main/docs/images/hero.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Dark mode, with the selected file's history lit on the timeline</caption>
+      <image>https://raw.githubusercontent.com/jeffmarder/rewind/main/docs/images/dark.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Comparing a version with the current file</caption>
+      <image>https://raw.githubusercontent.com/jeffmarder/rewind/main/docs/images/diff.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Searching file names in every snapshot</caption>
+      <image>https://raw.githubusercontent.com/jeffmarder/rewind/main/docs/images/search.png</image>
+    </screenshot>
+  </screenshots>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#a9d3ee</color>
+    <color type="primary" scheme_preference="dark">#1d3446</color>
+  </branding>
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="0.1.0" date="2026-12-01">
+      <description>
+        <p>First release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

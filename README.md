@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="data/io.github.jeffmarder.Rewind.svg" alt="" width="96">
+
 # Rewind
 
 *Your files. Back in time.*
@@ -97,9 +99,18 @@ Use your distribution's PySide6, not the PyPI wheel: the wheel bundles its own
 Qt and cannot use the KDE platform theme, so Breeze colours, fonts and dark
 mode would not apply.
 
+## Installing
+
+**Arch Linux:** `packaging/arch/PKGBUILD` builds the `rewind-files` package
+(named so because the AUR's `rewind-bin`, an unrelated app, already installs a
+`rewind` command). It installs the app, the snapshot helper, the launcher entry
+and the Dolphin menu items. If you installed the helper with
+`helper/install.sh` before, remove it first with
+`sudo helper/install.sh uninstall`.
+
 ## Installing from source
 
-Distribution packages will come later. From a checkout:
+From a checkout:
 
 ```sh
 # 1. The snapshot helper (system-wide, needs root; nothing runs until used)
@@ -118,6 +129,13 @@ distribution's PySide6) and copy the service menus:
 
 ```sh
 install -Dm755 integrations/dolphin/*.desktop -t ~/.local/share/kio/servicemenus/
+```
+
+For a launcher entry with Rewind's icon, also copy the files in `data/`:
+
+```sh
+install -Dm644 data/io.github.jeffmarder.Rewind.desktop -t ~/.local/share/applications/
+install -Dm644 data/io.github.jeffmarder.Rewind.svg -t ~/.local/share/icons/hicolor/scalable/apps/
 ```
 
 To remove the helper: `sudo helper/install.sh uninstall`.

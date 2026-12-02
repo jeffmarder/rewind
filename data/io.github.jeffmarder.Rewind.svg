@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- SPDX-FileCopyrightText: 2026 Jeff Marder -->
+  <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+  <title>Rewind</title>
+  <!-- The app's deck: earlier snapshots tilted back behind the current card. -->
+  <defs>
+    <linearGradient id="rewind-tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b5f82"/>
+      <stop offset="1" stop-color="#15212b"/>
+    </linearGradient>
+    <linearGradient id="rewind-card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e4ecf2"/>
+    </linearGradient>
+    <linearGradient id="rewind-accent" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4fb8ef"/>
+      <stop offset="1" stop-color="#1d8fdc"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#rewind-tile)"/>
+  <path d="M49 21 H79 Q85 21 85.8 27 L92 60 H36 L42.2 27 Q43 21 49 21 Z" fill="#ffffff" fill-opacity=".16"/>
+  <path d="M41 30 H87 Q93 30 93.8 36 L99 66 H29 L34.2 36 Q35 30 41 30 Z" fill="#ffffff" fill-opacity=".30"/>
+  <rect x="24" y="45" width="80" height="60" rx="9" fill="#0b1218" fill-opacity=".4"/>
+  <rect x="24" y="42" width="80" height="60" rx="9" fill="url(#rewind-card)"/>
+  <g fill="url(#rewind-accent)" stroke="url(#rewind-accent)" stroke-width="5" stroke-linejoin="round">
+    <path d="M42 72 L61 60 V84 Z"/>
+    <path d="M63 72 L82 60 V84 Z"/>
+  </g>
+</svg>

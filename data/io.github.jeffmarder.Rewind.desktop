@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[Desktop Entry]
+Type=Application
+Name=Rewind
+GenericName=File History
+Comment=Browse and restore earlier versions of your files
+Exec=rewind %f
+Icon=io.github.jeffmarder.Rewind
+Terminal=false
+StartupNotify=true
+Categories=Qt;KDE;Utility;FileTools;
+Keywords=snapshot;snapper;btrfs;restore;recover;undelete;version;history;

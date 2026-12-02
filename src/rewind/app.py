@@ -162,17 +162,27 @@ def _choose_style() -> None:
         QQuickStyle.setStyle("Fusion")
 
 
+APP_ID = "io.github.jeffmarder.Rewind"
+
+
+def _app_icon() -> QIcon:
+    """The installed app icon, else the checkout's copy, else a generic one."""
+    checkout = Path(__file__).resolve().parents[2] / "data" / f"{APP_ID}.svg"
+    fallback = QIcon(str(checkout)) if checkout.is_file() else QIcon.fromTheme("document-revert")
+    return QIcon.fromTheme(APP_ID, fallback)
+
+
 def run(path: str | None, *, sample_mode: bool = False) -> int:
     QGuiApplication.setApplicationName("Rewind")
     QGuiApplication.setApplicationDisplayName("Rewind")
-    QGuiApplication.setDesktopFileName("io.github.jeffmarder.Rewind")
+    QGuiApplication.setDesktopFileName(APP_ID)
     _choose_style()
     # QApplication rather than QGuiApplication: the KDE desktop style paints
     # controls through QStyle, which needs the widgets application object.
     qapp = QApplication(sys.argv[:1])
     if not QIcon.themeName():
         QIcon.setThemeName("breeze")
-    qapp.setWindowIcon(QIcon.fromTheme("document-revert"))
+    qapp.setWindowIcon(_app_icon())
 
     sample_mode = sample_mode or os.environ.get("REWIND_SAMPLE") == "1"
     if sample_mode:
