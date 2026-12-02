@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Maintainer: Jeff Marder <jeffmarder@fastmail.com>
+
+# Named rewind-files because rewind-bin (an unrelated osu! replay analyzer)
+# already provides "rewind" and installs /usr/bin/rewind.
+pkgname=rewind-files
+_name=rewind
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Browse and restore earlier versions of your files from Btrfs/Snapper home snapshots"
+arch=(any)
+url="https://github.com/jeffmarder/rewind"
+license=(GPL-3.0-or-later)
+depends=(
+  dbus
+  polkit
+  pyside6
+  python
+  python-jeepney
+  qt6-declarative
+  systemd
+)
+makedepends=(
+  python-build
+  python-installer
+  python-setuptools
+  python-wheel
+)
+optdepends=(
+  'snapper: take the home snapshots that Rewind browses'
+  'qqc2-desktop-style: native KDE look for buttons and menus'
+  'breeze-icons: file and folder icons'
+  'dolphin: "Browse History" and "View Previous Versions" in the right-click menu'
+)
+conflicts=(rewind)
+source=("$_name-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "$_name-$pkgver"
+  python -m build --wheel --no-isolation
+}
+
+check() {
+  cd "$_name-$pkgver"
+  PYTHONPATH=src:tests QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests
+}
+
+package() {
+  cd "$_name-$pkgver"
+  python -m installer --destdir="$pkgdir" dist/*.whl
+
+  # The privileged helper: a root-owned copy of its code in /usr/lib/rewind,
+  # plus its D-Bus, systemd and polkit files. pacman's hooks reload D-Bus and
+  # systemd, and the helper only starts when Rewind asks for it.
+  DESTDIR="$pkgdir" sh helper/install.sh
+
+  install -Dm644 data/io.github.jeffmarder.Rewind.desktop -t "$pkgdir/usr/share/applications/"
+  install -Dm644 data/io.github.jeffmarder.Rewind.metainfo.xml -t "$pkgdir/usr/share/metainfo/"
+  install -Dm644 data/io.github.jeffmarder.Rewind.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
+  install -Dm644 integrations/dolphin/rewind-folder.desktop integrations/dolphin/rewind-file.desktop \
+    -t "$pkgdir/usr/share/kio/servicemenus/"
+}

@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rewind"  # provisional; see "Open questions" in the design notes
-version = "0.0.1"
+version = "0.1.0"
 description = "Browse and restore earlier versions of your files from Btrfs/Snapper home snapshots."
 readme = "README.md"
 license = "GPL-3.0-or-later"

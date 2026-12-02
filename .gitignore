@@ -10,3 +10,8 @@ dist/
 # Maintainer's private sprint notes and handoff (not published)
 docs/sprints/
 design/
+
+# makepkg output when building packaging/arch in place
+packaging/arch/src/
+packaging/arch/pkg/
+packaging/arch/*.tar.*
