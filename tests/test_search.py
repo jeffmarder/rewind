@@ -54,8 +54,23 @@ class IndexTests(unittest.TestCase):
         return {r["path"]: r for r in rows}
 
     def test_index_is_private(self):
-        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(self.path)).st_mode), 0o700)
+        folder = os.path.dirname(self.path)
+        self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o700)
+        for name in os.listdir(folder):    # the index and SQLite's -wal/-shm files
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(folder, name)).st_mode), 0o600, name)
+
+    def test_an_existing_shared_cache_folder_is_made_private(self):
+        cache = os.path.join(self.tmp.name, "xdg-cache")
+        os.makedirs(os.path.join(cache, "rewind"), mode=0o755)
+        os.chmod(os.path.join(cache, "rewind"), 0o755)
+        from unittest import mock
+        from rewind import opencopy
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": cache}):
+            path = search.default_path()
+            search.Index(path, self.fx.home).close()
+            opened = opencopy.cache_root()
+        for folder in (os.path.dirname(path), opened):
+            self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o700, folder)
 
     def test_versions_and_deletions_across_snapshots(self):
         self.assertEqual(self.steps[0], (0, 3))

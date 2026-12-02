@@ -133,8 +133,8 @@ def _special_icons(home: str) -> dict:
 
 def _log_launch(argv: list[str], age_ms: float | None) -> None:
     try:
-        log = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "rewind"
-        log.mkdir(parents=True, exist_ok=True)
+        from rewind.cachedir import cache_dir
+        log = Path(cache_dir())
         with open(log / "launch.log", "a") as f:
             age = f"{age_ms:.0f} ms" if age_ms is not None else "unknown"
             f.write(f"{datetime.now().isoformat(timespec='seconds')} "

@@ -23,8 +23,8 @@ MAX_AGE_SECONDS = 7 * 24 * 3600
 
 
 def cache_root() -> str:
-    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
-    return os.path.join(base, "rewind", "open")
+    from rewind.cachedir import cache_dir, private_dir
+    return private_dir(os.path.join(cache_dir(), "open"))
 
 
 def stamped_name(name: str, stamp: str) -> str:

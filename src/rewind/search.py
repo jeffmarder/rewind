@@ -56,8 +56,8 @@ CREATE TEMP TABLE IF NOT EXISTS curid(id INTEGER PRIMARY KEY, size INTEGER, mtim
 
 
 def default_path() -> str:
-    cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-    return os.path.join(cache, "rewind", f"search-v{SCHEMA}.sqlite")
+    from rewind.cachedir import cache_dir
+    return os.path.join(cache_dir(), f"search-v{SCHEMA}.sqlite")
 
 
 def remove_old_versions(path: str) -> None:
@@ -80,8 +80,10 @@ class Index:
         self.path = path
         self.home = home
         self._local = threading.local()
-        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-        # Create it private before SQLite opens it: it lists file names.
+        # It lists file names: a private folder, and the file created private
+        # before SQLite opens it (its -wal and -shm files follow its mode).
+        from rewind.cachedir import private_dir
+        private_dir(os.path.dirname(path))
         os.close(os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600))
         os.chmod(path, 0o600)
         db = self._db()
