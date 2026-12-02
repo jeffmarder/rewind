@@ -53,20 +53,32 @@ folder or file in Dolphin, step back through time, and restore what you lost.
 - **Private by design.** You can only ever read your own files. A small,
   hardened helper does the one thing that needs root; see [SECURITY.md](SECURITY.md).
 
+<p align="center">
+  <img src="docs/images/versions.gif" alt="Flipping back through the versions of a text file, each card marking what changed since the version before" width="720">
+  <br><em>Double-click a file to flip through its versions; each card marks what changed</em>
+</p>
+
+<p align="center">
+  <img src="docs/images/search.gif" alt="Typing a search, moving to a deleted file whose history lights up on the timeline, and opening it" width="720">
+  <br><em>Search every snapshot as you type; deleted files are found too, and the timeline shows each result's history</em>
+</p>
+
 <table>
   <tr>
-    <td><img src="docs/images/diff.png" alt="Side-by-side differences between an older and the current version of a text file"></td>
+    <td><img src="docs/images/search.png" alt="Search results for notes: current files first, then a deleted file, with its history lit on the timeline"></td>
     <td><img src="docs/images/history.png" alt="The versions of a text file as a deck of cards, with the changes in the front one marked in place"></td>
   </tr>
   <tr>
-    <td align="center"><em>Compare a version with your current file</em></td>
+    <td align="center"><em>Found, even though it was deleted</em></td>
     <td align="center"><em>Every version of a file, and what changed</em></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/images/dark.png" alt="Only Changes filter in the dark theme"></td>
+    <td><img src="docs/images/diff.png" alt="Side-by-side differences between an older and the current version of a text file"></td>
+    <td><img src="docs/images/dark.png" alt="Only Changes in the dark theme, with the selected file's history lit on the timeline"></td>
   </tr>
   <tr>
-    <td colspan="2" align="center"><em>Only Changes, in the dark theme</em></td>
+    <td align="center"><em>Compare a version with your current file</em></td>
+    <td align="center"><em>Only Changes, and a file's life on the timeline, in the dark theme</em></td>
   </tr>
 </table>
 
@@ -149,7 +161,7 @@ documented in [SECURITY.md](SECURITY.md).
 ```sh
 PYTHONPATH=src:tests QT_QPA_PLATFORM=offscreen python3 -m unittest discover -s tests
 PYTHONPATH=src python3 -m rewind --sample      # UI work without a helper
-tools/readme-screenshots.sh                    # regenerate the images above
+tools/readme-screenshots.sh [name ...]         # regenerate the images above (all, or by name)
 ```
 
 The tests include the helper's root code path, run inside an unprivileged

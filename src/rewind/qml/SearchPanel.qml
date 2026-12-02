@@ -26,7 +26,7 @@ Rectangle {
     function move(delta) {
         if (results.length === 0)
             return
-        current = Math.max(0, Math.min(results.length - 1, current + delta))
+        current = Math.max(0, Math.min(results.length - 1, current + Number(delta)))
         list.positionViewAtIndex(current, ListView.Contain)
     }
 

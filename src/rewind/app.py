@@ -143,6 +143,15 @@ def _log_launch(argv: list[str], age_ms: float | None) -> None:
         pass
 
 
+def call_window(window, function: str, arg=None) -> None:
+    """Call a function of Main.qml (development aids)."""
+    from PySide6.QtCore import Q_ARG, QMetaObject
+    if arg is None or arg == "":
+        QMetaObject.invokeMethod(window, function)
+    else:
+        QMetaObject.invokeMethod(window, function, Q_ARG("QVariant", arg))
+
+
 def _choose_style() -> None:
     if os.environ.get("QT_QUICK_CONTROLS_STYLE"):
         return
@@ -235,29 +244,52 @@ def run(path: str | None, *, sample_mode: bool = False) -> int:
 
     window.frameSwapped.connect(first_frame)
 
-    # Development aid: REWIND_RECORD_FLIP=dir steps through the timeline and
+    # Development aid for screenshots: REWIND_SEARCH=text opens the search
+    # with that text; REWIND_SEARCH_MOVE=n then highlights the n-th result.
+    if (query := os.environ.get("REWIND_SEARCH")) is not None:
+        def search() -> None:
+            call_window(window, "startSearch", query)
+            if move := os.environ.get("REWIND_SEARCH_MOVE"):
+                QTimer.singleShot(700, lambda: call_window(window, "moveSearch", int(move)))
+        QTimer.singleShot(900, search)
+
+    # Development aid: REWIND_RECORD_FLIP=dir performs REWIND_RECORD_STEPS and
     # saves timestamped frames for an animated demo (see tools/make-gif.py).
+    # A step is a controller slot ("earlier") or a window function with an
+    # argument ("win.startSearch:n"), optionally followed by "@seconds" to
+    # record after it (default 0.62) and "/ms" to pause before the next (700).
     if rec := os.environ.get("REWIND_RECORD_FLIP"):
         import json
         import time
         steps = os.environ.get("REWIND_RECORD_STEPS", "earlier,earlier,later").split(",")
         frames: list = []
 
+        def timing(step: str) -> tuple[str, float, int]:
+            action, _, when = step.partition("@")
+            span, _, pause = when.partition("/")
+            return action, float(span or 0.62), int(pause or 700)
+
         def record(step: int, until: float) -> None:
             t = time.monotonic()
             path = os.path.join(rec, f"frame-{len(frames):03d}.png")
             window.grabWindow().save(path)
             frames.append({"file": os.path.basename(path), "t": t})
+            pause = timing(steps[step])[2]
             if t < until:
                 QTimer.singleShot(25, lambda: record(step, until))
             elif step + 1 < len(steps):
-                QTimer.singleShot(700, lambda: run_step(step + 1))
+                QTimer.singleShot(pause, lambda: run_step(step + 1))
             else:
-                QTimer.singleShot(700, finish)
+                QTimer.singleShot(pause, finish)
 
         def run_step(step: int) -> None:
-            getattr(controller, steps[step])()
-            record(step, time.monotonic() + 0.62)
+            action, span, _ = timing(steps[step])
+            name, _, arg = action.partition(":")
+            if name.startswith("win."):
+                call_window(window, name[4:], arg)
+            else:
+                getattr(controller, name)()
+            record(step, time.monotonic() + span)
 
         def finish() -> None:
             window.grabWindow().save(os.path.join(rec, f"frame-{len(frames):03d}.png"))
