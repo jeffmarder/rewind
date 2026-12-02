@@ -74,9 +74,11 @@ class Controller(QObject):
     restoreFinished = Signal("QVariantMap")
     undoFinished = Signal("QVariantMap")
     compareReady = Signal("QVariantMap")
-    fileHistoryReady = Signal("QVariantMap")
-    versionCompareReady = Signal("QVariantMap")
     checksumsReady = Signal("QVariantMap")
+    fileModeChanged = Signal()
+    versionsChanged = Signal()
+    versionChanged = Signal()                # selected or pinned version
+    versionFaceReady = Signal("QVariantMap")  # one version's card contents
     message = Signal("QVariantMap")          # a brief notice for the toast
     onlyChangesChanged = Signal()
 
@@ -108,6 +110,15 @@ class Controller(QObject):
         self._restoring = 0
         self._last_restore: dict | None = None   # {"steps", "parts", "dests"}
         self._rows = self._build_rows()
+        self._snapshots_known = False
+        # File mode: one file's versions in the deck instead of the folder.
+        self._file: str | None = None
+        self._file_gen = 0
+        self._versions: list[dict] = []
+        self._versions_info: dict = _no_versions()
+        self._versions_loading = False
+        self._vindex = 0
+        self._pin = -1
 
         self._busy_timer = QTimer(self, singleShot=True, interval=250)
         self._busy_timer.timeout.connect(self._show_busy)
@@ -144,10 +155,11 @@ class Controller(QObject):
             self._on_compared(result)
         elif kind == "checksums":
             self._on_checksums(result)
-        elif kind == "history":
-            self._emit_or_report(result, self.fileHistoryReady, "Couldn’t load this file’s history")
-        elif kind == "versioncompare":
-            self._emit_or_report(result, self.versionCompareReady, "Couldn’t compare these versions")
+        elif kind == "versions":
+            self._on_versions(generation, result)
+        elif kind.startswith("face:"):
+            if generation == self._file_gen and self._file is not None:
+                self.versionFaceReady.emit(result)
         elif generation == self._generation:
             self._busy_timer.stop()
             if self._busy:
@@ -166,14 +178,17 @@ class Controller(QObject):
                 self.selectionChanged.emit()
 
     def _on_snapshots(self, result) -> None:
+        self._snapshots_known = True
         if isinstance(result, SourceProblem):
             self._problem = result.kind
             self._problem_detail = str(result)
             self.historyChanged.emit()
+            self._load_versions()
             return
         if isinstance(result, Exception):
             self._problem, self._problem_detail = "unavailable", str(result)
             self.historyChanged.emit()
+            self._load_versions()
             return
         at_now = self._points[self._index].number is None
         self._points = [Point(n, t) for n, t in result] + [Point(None, self._now)]
@@ -185,6 +200,7 @@ class Controller(QObject):
         if not result:
             self._problem, self._problem_detail = "noconfig", ""
             self.historyChanged.emit()
+        self._load_versions()
 
     # ----- time -------------------------------------------------------------
 
@@ -224,15 +240,24 @@ class Controller(QObject):
 
     @Slot()
     def earlier(self) -> None:
-        self._set_time_index(self._index - 1)
+        if self._file is not None:
+            self._set_version(self._vindex - 1)
+        else:
+            self._set_time_index(self._index - 1)
 
     @Slot()
     def later(self) -> None:
-        self._set_time_index(self._index + 1)
+        if self._file is not None:
+            self._set_version(self._vindex + 1)
+        else:
+            self._set_time_index(self._index + 1)
 
     @Slot()
     def goNow(self) -> None:  # noqa: N802
-        self._set_time_index(len(self._points) - 1)
+        if self._file is not None:
+            self._set_version(len(self._versions) - 1)
+        else:
+            self._set_time_index(len(self._points) - 1)
 
     # ----- history availability ----------------------------------------------
 
@@ -300,22 +325,26 @@ class Controller(QObject):
 
     @Slot(str)
     def openEntry(self, name: str) -> None:  # noqa: N802
+        """Double-click or Enter: folders open, files show all their versions."""
         entry = next((e for e in self._view["entries"] if e["name"] == name), None)
         if entry is None:
             return
         if entry["isDir"]:
             self._set_parts(self._parts + [name])
         else:
-            self.selectOnly(name)
-            self.openFile(name)
+            self.openVersions(name)
 
     @Slot()
     def goUp(self) -> None:  # noqa: N802
-        if self._parts:
+        if self._file is not None:
+            self.closeVersions()
+        elif self._parts:
             self._set_parts(self._parts[:-1], [self._parts[-1]])
 
     @Slot(int)
     def goToDepth(self, depth: int) -> None:  # noqa: N802
+        if self._file is not None:
+            self.closeVersions()
         if 0 <= depth < len(self._parts):
             self._set_parts(self._parts[:depth], [self._parts[depth]])
 
@@ -349,6 +378,17 @@ class Controller(QObject):
     def openFile(self, name: str) -> None:  # noqa: N802
         """Open the version on screen with the user's default application."""
         self.openVersion(name, "current" if self._is_now() else "old")
+
+    @Slot()
+    def openShown(self) -> None:  # noqa: N802
+        """Ctrl+O: open the version on screen in its application."""
+        if self._file is not None:
+            if self._versions:
+                self.openSnapshotVersion(self._file, self._versions[self._vindex]["number"])
+            return
+        entries = [e for e in self._visible_entries() if e["name"] in self._selection]
+        if len(entries) == 1 and not entries[0]["isDir"]:
+            self.openFile(entries[0]["name"])
 
     @Slot(str, str)
     def openVersion(self, name: str, which: str) -> None:  # noqa: N802
@@ -405,16 +445,30 @@ class Controller(QObject):
     def _when(self, point: Point) -> str:
         return "Now" if point.number is None else timefmt.caption(point.time, self._now)
 
-    def _emit_or_report(self, result, signal, title: str) -> None:
-        if isinstance(result, Exception):
-            self.message.emit({"title": title, "detail": str(result)})
-        else:
-            signal.emit(result)
+    # ----- file mode: one file's versions -------------------------------------
 
     @Slot(str)
-    def fileHistory(self, name: str) -> None:  # noqa: N802
-        """All distinct versions of ``name`` (in the current folder) across the timeline."""
-        points, parts, source, now = list(self._points), list(self._parts), self._source, self._now
+    def openVersions(self, name: str) -> None:  # noqa: N802
+        """Show every distinct version of ``name`` (in the current folder) in the deck."""
+        if not name:
+            return
+        self._file = name
+        self._versions, self._versions_info = [], _no_versions(name)
+        self._vindex, self._pin = 0, -1
+        self._versions_loading = True
+        self._selection = [name]
+        self.selectionChanged.emit()
+        self.fileModeChanged.emit()
+        self.versionsChanged.emit()
+        self.versionChanged.emit()
+        self._load_versions()
+
+    def _load_versions(self, *, select_current: bool = False) -> None:
+        if self._file is None or not self._snapshots_known:
+            return  # loads when the timeline is known
+        self._file_gen += 1
+        name, points, parts = self._file, list(self._points), list(self._parts)
+        source, now, at = self._source, self._now, self._index
 
         def job():
             from rewind import history
@@ -422,26 +476,132 @@ class Controller(QObject):
             for i, p in enumerate(points):
                 st, sha = source.version_info(p.number, parts, name, history.HASH_EXACT)
                 vps.append(history.VersionPoint(i, p.number, p.time, st, sha))
-            return _format_history(name, history.group_versions(vps), now)
-        self._loader.submit("history", 0, job)
+            return _format_versions(name, history.group_versions(vps), now,
+                                    len(points) - 1 if select_current else at)
+        self._loader.submit("versions", self._file_gen, job)
 
-    @Slot(str, int, int)
-    def compareVersions(self, name: str, number: int, other: int) -> None:  # noqa: N802
-        """Compare two versions of ``name``: snapshot numbers, 0 meaning now."""
-        a, b = self._point(number), self._point(other)
-        if a is None or b is None:
+    def _on_versions(self, generation: int, result) -> None:
+        if generation != self._file_gen or self._file is None:
             return
-        parts, source, now = list(self._parts), self._source, self._now
-        when_a, when_b = self._when(a), self._when(b)
-        stamp_a, stamp_b = timefmt.short_stamp(a.time), timefmt.short_stamp(b.time)
+        self._versions_loading = False
+        if isinstance(result, Exception) or not result["rows"]:
+            name = self._file
+            self._leave_file_mode()
+            detail = str(result) if isinstance(result, Exception) else \
+                "It may have existed only between snapshots."
+            title = "Couldn’t load this file’s versions" if isinstance(result, Exception) \
+                else f"“{name}” isn’t in any snapshot"
+            self.message.emit({"title": title, "detail": detail})
+            return
+        self._versions = result["rows"]
+        self._versions_info = result["info"]
+        self._vindex = result["start"]
+        self._pin = -1
+        self.versionsChanged.emit()
+        self.versionChanged.emit()
+
+    def _leave_file_mode(self) -> int:
+        """Back to the folder; returns the timeline index of the version on screen."""
+        target = self._index
+        if self._versions:
+            target = self._versions[self._vindex]["lastIndex"]
+        name = self._file
+        self._file = None
+        self._file_gen += 1      # drop results still on their way
+        self._versions, self._versions_info = [], _no_versions()
+        self._vindex, self._pin = 0, -1
+        self._versions_loading = False
+        self.fileModeChanged.emit()
+        self.versionsChanged.emit()
+        self.versionChanged.emit()
+        if name:
+            self._selection = [name]
+            self.selectionChanged.emit()
+        return target
+
+    @Slot()
+    def closeVersions(self) -> None:  # noqa: N802
+        """Back to the folder, at the time of the version on screen, with the file selected."""
+        if self._file is not None:
+            self._set_time_index(self._leave_file_mode())
+
+    def _set_version(self, i: int) -> None:
+        i = max(0, min(int(i), len(self._versions) - 1))
+        if i != self._vindex and self._versions:
+            self._vindex = i
+            self.versionChanged.emit()
+
+    @Slot()
+    def togglePin(self) -> None:  # noqa: N802
+        """Pin the version on screen: every other version is then compared with it."""
+        if self._versions:
+            self._pin = -1 if self._pin == self._vindex else self._vindex
+            self.versionChanged.emit()
+
+    @Slot()
+    def clearPin(self) -> None:  # noqa: N802
+        if self._pin >= 0:
+            self._pin = -1
+            self.versionChanged.emit()
+
+    def _face_base(self, k: int) -> int:
+        if 0 <= self._pin != k:
+            return self._pin
+        return k - 1
+
+    @Slot(int)
+    def requestVersionFace(self, k: int) -> None:  # noqa: N802
+        """Load what card ``k`` shows: its contents, marked against the previous
+        version or the pinned one. Answers with versionFaceReady."""
+        if self._file is None or not 0 <= k < len(self._versions):
+            return
+        base = self._face_base(k)
+        row = self._versions[k]
+        base_row = self._versions[base] if base >= 0 else None
+        if base_row is None:
+            label = "First version in your snapshots"
+        elif base == self._pin:
+            label = f"Compared with {base_row['short']}"
+        else:
+            label = f"Changes since {base_row['short']}"
+        key, name, parts, source, now = f"{k}:{base}", self._file, list(self._parts), self._source, self._now
+        number = row["number"]
+        base_number = base_row["number"] if base_row else None
+        point = self._point(number)
+        stamp = timefmt.short_stamp(point.time) if point is not None else ""
 
         def job():
-            from rewind import diffing
-            raw = source.compare(a.number, parts, name, text_limit=diffing.TEXT_LIMIT,
-                                 hash_limit=HASH_LIMIT, other=b.number)
-            return _format_compare(name, when_a, raw, now, source, a.number, parts, stamp_a,
-                                   other=b.number, other_stamp=stamp_b, other_when=when_b)
-        self._loader.submit("versioncompare", 0, job)
+            try:
+                face = _version_face(source, parts, name, number, base_number, now, stamp)
+            except Exception as e:  # noqa: BLE001 - shown on the card
+                face = {"kind": "message", "message": f"This version couldn’t be read: {e}",
+                        "summary": ""}
+            return {**face, "key": key, "label": label}
+        self._loader.submit(f"face:{key}", self._file_gen, job)
+
+    def _version_caption(self) -> str:
+        if not self._versions:
+            return ""
+        row = self._versions[self._vindex]
+        return row["when"]
+
+    def _version_caption_detail(self) -> str:
+        if not self._versions:
+            return ""
+        n = len(self._versions)
+        return f"version {self._vindex + 1} of {n}"
+
+    fileMode = Property(bool, lambda self: self._file is not None, notify=fileModeChanged)
+    fileName = Property(str, lambda self: self._file or "", notify=fileModeChanged)
+    fileIcon = Property(str, lambda self: _file_icon(self._file) if self._file else "",
+                        notify=fileModeChanged)
+    versions = Property("QVariantList", lambda self: self._versions, notify=versionsChanged)
+    versionsInfo = Property("QVariantMap", lambda self: self._versions_info, notify=versionsChanged)
+    versionsLoading = Property(bool, lambda self: self._versions_loading, notify=versionsChanged)
+    versionIndex = Property(int, lambda self: self._vindex, _set_version, notify=versionChanged)
+    pinIndex = Property(int, lambda self: self._pin, notify=versionChanged)
+    versionCaption = Property(str, _version_caption, notify=versionChanged)
+    versionCaptionDetail = Property(str, _version_caption_detail, notify=versionChanged)
 
     @Slot(str, int)
     def openSnapshotVersion(self, name: str, number: int) -> None:  # noqa: N802
@@ -572,6 +732,7 @@ class Controller(QObject):
         summary["canShow"] = bool(dests) and not simulated
         self.restoreFinished.emit(summary)
         self._request_view()  # badges and "exists now" have changed
+        self._load_versions(select_current=True)   # file mode: the current version changed
 
     @Slot()
     def undoLastRestore(self) -> None:  # noqa: N802
@@ -591,6 +752,7 @@ class Controller(QObject):
                                     "detail": "Replaced versions are back; restored copies "
                                               "are in the Trash."})
         self._request_view()
+        self._load_versions(select_current=True)
 
     @Slot()
     def showRestoredInFileManager(self) -> None:  # noqa: N802
@@ -753,47 +915,172 @@ def _format_compare(name: str, when: str, raw: dict, now: datetime, source, numb
             "needsChecksums": "not calculated" in (old["sha"], cur["sha"])}
 
 
-def _format_history(name: str, versions, now: datetime) -> dict:
-    """Rows for the File History sheet, oldest first; the current version last."""
+def _no_versions(name: str = "") -> dict:
+    return {"name": name, "count": 0, "exact": True, "existsNow": True, "summary": "",
+            "lastSeen": ""}
+
+
+def _format_versions(name: str, versions, now: datetime, at: int) -> dict:
+    """The version deck and its timeline: present versions oldest first, the
+    current one last. ``start`` is the version shown at timeline index ``at``
+    (or the newest one if the file did not exist then)."""
     def when(p) -> str:
         return "Now" if p.number is None else timefmt.caption(p.time, now)
 
-    def span(v) -> str:
-        if len(v.points) == 1:
-            return when(v.first)
-        first, last = v.first, v.last
-        if last.number is None:
-            return f"Since {when(first)}"
-        if first.time.date() == last.time.date():
-            return f"{when(first)} – {timefmt.time_text(last.time)}"
-        return f"{when(first)} – {when(last)}"
+    def short(p) -> str:
+        return "Now" if p.number is None else timefmt.short_caption(p.time, now)
 
-    rows, previous = [], None
+    def span(v) -> str:
+        first, last = v.first, v.last
+        if first is last:
+            return short(first)
+        if last.number is None:
+            return f"{short(first)} – Now"
+        if first.time.date() == last.time.date():
+            return f"{short(first)} – {timefmt.time_text(last.time)}"
+        return f"{short(first)} – {short(last)}"
+
+    rows, gap, start = [], False, -1
     for v in versions:
-        n = len([p for p in v.points if p.number is not None])
         if not v.present:
-            label = "Not present" if v.last.number is not None else "Deleted"
-            rows.append({"present": False, "title": label, "span": span(v), "detail": "",
-                         "number": v.last.number or 0, "previous": -1, "isCurrent": v.is_current,
-                         "exact": True})
+            gap = bool(rows)
             continue
-        st = v.first.stat
+        snaps = sum(p.number is not None for p in v.points)
+        st = v.last.stat
         detail = [_size_text(st.st_size)]
-        if n:
-            detail.append("1 snapshot" if n == 1 else f"{n} snapshots")
-        detail.append("modified " + timefmt.caption(datetime.fromtimestamp(st.st_mtime).astimezone(), now))
-        rows.append({"present": True,
-                     "title": "Current version" if v.is_current else ("First version" if previous is None
-                                                                       else "Changed"),
+        detail.append("not in a snapshot yet" if not snaps else
+                      "1 snapshot" if snaps == 1 else f"{snaps} snapshots")
+        if v.first.index <= at <= v.last.index:
+            start = len(rows)
+        rows.append({"number": v.representative or 0, "isCurrent": v.is_current,
+                     "firstIndex": v.first.index, "lastIndex": v.last.index,
                      "span": span(v), "detail": " · ".join(detail),
-                     "number": v.representative or 0,
-                     "previous": (previous.representative or 0) if previous is not None else -1,
-                     "isCurrent": v.is_current, "exact": v.exact})
-        previous = v
-    present = [r for r in rows if r["present"]]
-    return {"name": name, "icon": _file_icon(name), "rows": rows,
-            "versionCount": len(present), "exact": all(r["exact"] for r in present),
-            "exists": bool(versions) and versions[-1].present and versions[-1].is_current}
+                     "modified": "Modified " + timefmt.caption(
+                         datetime.fromtimestamp(st.st_mtime).astimezone(), now),
+                     # The current version is "Now" wherever it is named.
+                     "when": "Now" if v.is_current else when(v.first),
+                     "short": "Now" if v.is_current else short(v.first),
+                     "gapBefore": gap, "exact": v.exact})
+        gap = False
+    exists_now = bool(versions) and versions[-1].present and versions[-1].is_current
+    last_seen = ""
+    if rows and not exists_now:
+        last = next(v for v in reversed(versions) if v.present).last
+        last_seen = short(last)
+    n = len(rows)
+    parts = ["1 version" if n == 1 else f"{n} versions"]
+    if rows and not all(r["exact"] for r in rows):
+        parts.append("large file: grouped by size and date")
+    if rows and not exists_now:
+        parts.append("deleted")
+    return {"rows": rows, "start": start if start >= 0 else max(0, n - 1),
+            "info": {"name": name, "count": n, "exact": all(r["exact"] for r in rows),
+                     "existsNow": exists_now, "summary": " · ".join(parts),
+                     "lastSeen": last_seen}}
+
+
+def _inline_lines(rows: list) -> tuple[list, int]:
+    """Side-by-side diff rows as one page: each run of changes shows the removed
+    lines, then the added ones, like tracked changes. Returns (lines, first change)."""
+    out, dels, adds, first = [], [], [], -1
+
+    def flush():
+        out.extend(dels)
+        out.extend(adds)
+        dels.clear()
+        adds.clear()
+
+    for r in rows:
+        kind = r["kind"]
+        if kind == "same":
+            flush()
+            out.append({"kind": "same", "no": r["rightNo"], "segs": r["right"]})
+            continue
+        if first < 0:
+            first = len(out)
+        # Whole-line additions and removals need no word marks: the line's tint says it.
+        if kind in ("changed", "removed"):
+            segs = r["left"] if kind == "changed" else [[t, False] for t, _ in r["left"]]
+            dels.append({"kind": "del", "no": 0, "segs": segs})
+        if kind in ("changed", "added"):
+            segs = r["right"] if kind == "changed" else [[t, False] for t, _ in r["right"]]
+            adds.append({"kind": "add", "no": r["rightNo"], "segs": segs})
+    flush()
+    return out, first
+
+
+def _plain_lines(text: str) -> list:
+    from rewind import diffing
+    lines = text.splitlines()
+    out = [{"kind": "same", "no": i + 1, "segs": diffing._segments(line, False)}
+           for i, line in enumerate(lines[:diffing.LINE_LIMIT])]
+    if len(lines) > diffing.LINE_LIMIT:
+        out.append({"kind": "note", "no": 0,
+                    "segs": [[f"{len(lines) - diffing.LINE_LIMIT:,} more lines", False]]})
+    return out
+
+
+def _version_face(source, parts: list[str], name: str, number: int, base: int | None,
+                  now: datetime, stamp: str) -> dict:
+    """What one card of the version deck shows (worker thread). ``number`` and
+    ``base`` are snapshot numbers, 0 meaning now; ``base`` None means nothing
+    to compare with."""
+    import stat as st_mod
+    from rewind import diffing
+    a = number or None
+    if base is None:
+        raw = source.compare(a, parts, name, text_limit=diffing.TEXT_LIMIT, hash_limit=0, other=a)
+        mine, theirs = raw["old"], None
+    else:
+        raw = source.compare(base or None, parts, name, text_limit=diffing.TEXT_LIMIT,
+                             hash_limit=0, other=a)
+        theirs, mine = raw["old"], raw["current"]
+    st = mine["stat"]
+    if st is None or not st_mod.S_ISREG(st.st_mode):
+        return {"kind": "message", "message": "This version can’t be read any more.", "summary": ""}
+
+    size_change = ""
+    if theirs is not None and theirs["stat"] is not None:
+        size_change = _signed_size(st.st_size - theirs["stat"].st_size)
+
+    text = diffing.decode_text(mine["data"])
+    if text is not None:
+        old = diffing.decode_text(theirs["data"]) if theirs is not None else None
+        if old is not None:
+            d = diffing.text_diff(old, text)
+            if d["kind"] == "text":
+                lines, first = _inline_lines(d["allRows"])
+                bits = []
+                for n, word in ((d["changed"], "changed"), (d["added"], "added"),
+                                (d["removed"], "removed")):
+                    if n:
+                        bits.append(f"{n} {word}" if bits else
+                                    f"{n} line{'' if n == 1 else 's'} {word}")
+                summary = " · ".join(bits)
+                return {"kind": "text", "lines": lines, "firstChange": first, "summary": summary}
+            return {"kind": "text", "lines": _plain_lines(text), "firstChange": -1,
+                    "summary": d["reason"]}
+        summary = "" if theirs is None else \
+            "The other version isn’t text" if theirs["stat"] is not None else ""
+        return {"kind": "text", "lines": _plain_lines(text), "firstChange": -1, "summary": summary}
+
+    mt = _sniff_type(name, mine["head"])
+    details = [{"label": "Size", "value": f"{_size_text(st.st_size)} ({st.st_size:,} bytes)"},
+               {"label": "Modified", "value": timefmt.caption(
+                   datetime.fromtimestamp(st.st_mtime).astimezone(), now)},
+               {"label": "Type", "value": mt.comment() or mt.name()}]
+    if mt.name() in _image_types() and st.st_size <= IMAGE_LIMIT:
+        try:
+            from PySide6.QtCore import QUrl
+            path = source.live_path(parts, name) if a is None else \
+                source.open_copy(a, parts, name, stamp)
+            if not os.path.isfile(path):
+                raise FileNotFoundError(path)
+            return {"kind": "image", "image": QUrl.fromLocalFile(path).toString(),
+                    "details": details, "summary": size_change}
+        except Exception:  # noqa: BLE001 - fall back to the summary card
+            pass
+    return {"kind": "file", "details": details, "summary": size_change}
 
 
 def _show_in_file_manager(paths: list[str], folder: str) -> None:

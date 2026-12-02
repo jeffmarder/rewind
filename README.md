@@ -31,9 +31,11 @@ folder or file in Dolphin, step back through time, and restore what you lost.
   side-by-side text differences with word-level highlights, images side by
   side or with a swipe divider, and for every file its type, size, dates,
   permissions and SHA-256 checksums.
-- **Every version of a file.** *View Previous Versions* lists a file's
-  distinct versions across all snapshots, with identical ones grouped and
-  verified, and shows what changed in each.
+- **Every version of a file.** Double-click a file, or choose *View Previous
+  Versions* in Dolphin, and flip through its distinct versions like a deck of
+  cards. Each one shows its changes marked in place, and pinning a version
+  compares every other version with it. Identical versions are grouped and
+  verified.
 - **Restore without fear.** Restores are instant on Btrfs (reflink copies)
   and never overwrite anything silently. Keep both versions, or replace the
   current one, which moves it to the Trash. Undo is one click away.
@@ -47,7 +49,7 @@ folder or file in Dolphin, step back through time, and restore what you lost.
 <table>
   <tr>
     <td><img src="docs/images/diff.png" alt="Side-by-side differences between an older and the current version of a text file"></td>
-    <td><img src="docs/images/history.png" alt="File history listing five versions of a file, with the changes in the latest one"></td>
+    <td><img src="docs/images/history.png" alt="The versions of a text file as a deck of cards, with the changes in the front one marked in place"></td>
   </tr>
   <tr>
     <td align="center"><em>Compare a version with your current file</em></td>
@@ -112,9 +114,11 @@ rewind --sample            # explore with built-in sample data, no setup needed
 
 | Keys | Action |
 | --- | --- |
-| Ctrl+↑ / Ctrl+↓ | Earlier / later snapshot (or ↑ / ↓ with the timeline focused) |
-| Esc, Ctrl+End | Back to now |
-| Enter, double-click | Open a folder, or open a file's version in its app |
+| Ctrl+↑ / Ctrl+↓ | Earlier / later snapshot or version (or ↑ / ↓ with the timeline focused) |
+| Esc, Ctrl+End | Back to now; from a file's versions, back to its folder |
+| Enter, double-click | Open a folder, or show every version of a file |
+| Ctrl+O | Open the file on screen in its app (a read-only copy for old versions) |
+| Ctrl+P | Pin the version on screen to compare the others with it |
 | Backspace, Alt+↑ | Up one folder |
 | Ctrl+H, Alt+. | Show hidden files |
 | Ctrl+A | Select all |

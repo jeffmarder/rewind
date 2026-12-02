@@ -22,7 +22,7 @@ Rectangle {
                 id: crumb
                 required property string modelData
                 required property int index
-                readonly property bool last: index === app.pathSegments.length - 1
+                readonly property bool last: index === app.pathSegments.length - 1 && !app.fileMode
                 spacing: 2
 
                 Label {
@@ -46,9 +46,35 @@ Rectangle {
             }
         }
 
+        // In the version deck, the file is the last crumb; the folders before
+        // it lead back to the folder view.
+        Label {
+            textFormat: Text.PlainText  // names are never markup
+            visible: app.fileMode
+            text: "›"
+            color: Theme.subtle
+            font.pointSize: Qt.application.font.pointSize * 1.2
+        }
+        RowLayout {
+            visible: app.fileMode
+            spacing: 6
+            Layout.leftMargin: 6
+            ThemeIcon { name: app.fileIcon || "unknown"; size: 18 }
+            Label {
+                textFormat: Text.PlainText  // names are never markup
+                Layout.maximumWidth: 360
+                text: app.fileName
+                color: Theme.text
+                font.weight: Font.DemiBold
+                elide: Text.ElideMiddle
+                Accessible.name: qsTr("%1, versions shown").arg(app.fileName)
+            }
+        }
+
         Item { Layout.fillWidth: true }
 
         ToolButton {
+            visible: !app.fileMode
             icon.name: "view-filter"
             checkable: true
             checked: app.onlyChanges
@@ -65,6 +91,7 @@ Rectangle {
         }
 
         ToolButton {
+            visible: !app.fileMode
             icon.name: "view-hidden"
             checkable: true
             checked: app.showHidden

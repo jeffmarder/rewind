@@ -71,28 +71,76 @@ class FileHistoryControllerTests(unittest.TestCase):
         signal.connect(got.append)
         return got
 
-    def test_history_rows(self):
-        got = self.capture(self.c.fileHistoryReady)
-        self.c.fileHistory("notes.txt")
-        rows = got[0]["rows"]
-        self.assertEqual([r["title"] for r in rows],
-                         ["First version", "Changed", "Not present", "Current version"])
+    def test_versions_skip_gaps_and_end_with_the_current_one(self):
+        self.c.openVersions("notes.txt")
+        rows = self.c.versions
+        self.assertTrue(self.c.fileMode)
+        self.assertEqual([r["number"] for r in rows], [2, 3, 0])
+        self.assertEqual([r["gapBefore"] for r in rows], [False, False, True])
         self.assertIn("2 snapshots", rows[0]["detail"])
-        self.assertEqual((rows[1]["number"], rows[1]["previous"]), (3, 2))
-        self.assertEqual(rows[3]["previous"], 3)
-        self.assertTrue(rows[3]["isCurrent"])
-        self.assertEqual(got[0]["versionCount"], 3)
-        self.assertTrue(got[0]["exact"])
+        self.assertTrue(rows[-1]["isCurrent"])
+        self.assertEqual(self.c.versionsInfo["summary"], "3 versions")
+        # Opened at Now, so the current version is on screen.
+        self.assertEqual(self.c.versionIndex, 2)
+        self.assertEqual(self.c.versionCaption, "Now")
 
-    def test_changes_between_two_versions(self):
-        got = self.capture(self.c.versionCompareReady)
-        self.c.compareVersions("notes.txt", 2, 3)
-        diff = got[0]["diff"]
-        self.assertEqual((diff["kind"], diff["added"]), ("text", 1))
-        self.assertNotEqual(got[0]["otherWhen"], "Now")
-        self.c.compareVersions("notes.txt", 3, 0)
-        self.assertEqual(got[1]["otherWhen"], "Now")
-        self.assertEqual(got[1]["diff"]["added"], 1)
+    def test_opens_at_the_version_shown_at_the_selected_time(self):
+        self.c.timeIndex = 1            # snapshot 2: the first version
+        self.c.openVersions("notes.txt")
+        self.assertEqual(self.c.versionIndex, 0)
+        self.c.later()
+        self.c.closeVersions()          # back to the folder at that version's time
+        self.assertFalse(self.c.fileMode)
+        self.assertEqual(self.c.timeIndex, 2)
+        self.assertEqual(self.c.selection, ["notes.txt"])
+
+    def faces(self):
+        got = []
+        self.c.versionFaceReady.connect(got.append)
+        return got
+
+    def test_card_marks_changes_since_the_previous_version(self):
+        self.c.openVersions("notes.txt")
+        got = self.faces()
+        self.c.requestVersionFace(1)    # snapshot 3 added "three"
+        face = got[0]
+        self.assertEqual((face["key"], face["kind"]), ("1:0", "text"))
+        self.assertTrue(face["label"].startswith("Changes since"))
+        self.assertEqual(face["summary"], "1 line added")
+        kinds = [(l["kind"], "".join(t for t, _ in l["segs"])) for l in face["lines"]]
+        self.assertEqual(kinds, [("same", "one"), ("same", "two"), ("add", "three")])
+        self.assertEqual(face["firstChange"], 2)
+        self.c.requestVersionFace(0)    # nothing earlier to compare with
+        self.assertEqual(got[1]["label"], "First version in your snapshots")
+        self.assertEqual(got[1]["summary"], "")
+
+    def test_pinned_version_is_the_base_for_every_other_card(self):
+        self.c.openVersions("notes.txt")
+        self.c.togglePin()              # pin the current version
+        self.assertEqual(self.c.pinIndex, 2)
+        got = self.faces()
+        self.c.requestVersionFace(0)
+        self.assertEqual(got[0]["key"], "0:2")
+        self.assertEqual(got[0]["label"], "Compared with Now")
+        removed = [l for l in got[0]["lines"] if l["kind"] == "del"]
+        self.assertEqual(len(removed), 2)   # "three" and "four" are only in the pinned one
+        self.c.requestVersionFace(2)    # the pinned card itself: changes since the previous
+        self.assertEqual(got[1]["key"], "2:1")
+        self.c.togglePin()
+        self.assertEqual(self.c.pinIndex, -1)
+
+    def test_folder_double_click_on_a_file_opens_its_versions(self):
+        self.c.openEntry("notes.txt")
+        self.assertTrue(self.c.fileMode)
+        self.assertEqual(self.c.fileName, "notes.txt")
+        self.c.goUp()                   # Backspace leaves the versions first
+        self.assertFalse(self.c.fileMode)
+
+    def test_a_file_in_no_snapshot_falls_back_to_the_folder(self):
+        notes = self.capture(self.c.message)
+        self.c.openVersions("never-existed.txt")
+        self.assertFalse(self.c.fileMode)
+        self.assertIn("isn’t in any snapshot", notes[0]["title"])
 
     def test_restore_a_specific_version_keeps_both(self):
         with mock.patch.dict(os.environ, {"XDG_DATA_HOME": os.path.join(self.tmp.name, "data")}):

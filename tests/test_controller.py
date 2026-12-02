@@ -315,12 +315,13 @@ class HomeSourceTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": os.path.join(self.tmp.name, "cache")}), \
                 mock.patch("rewind.controller._open_path") as opened:
             self.c.timeIndex = 0
-            self.c.openEntry("gone.txt")
+            self.c.openFile("gone.txt")
             path = opened.call_args[0][0]
             self.assertTrue(path.startswith(os.path.join(self.tmp.name, "cache", "rewind", "open")))
             self.assertIn("gone (", os.path.basename(path))
             self.c.goNow()
-            self.c.openEntry("kept.txt")
+            self.c.selectOnly("kept.txt")
+            self.c.openShown()          # Ctrl+O
             self.assertEqual(opened.call_args[0][0], os.path.join(self.fx.home, "kept.txt"))
 
     def test_problems_are_reported_without_breaking_current_files(self):

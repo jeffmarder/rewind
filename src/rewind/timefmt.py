@@ -58,6 +58,19 @@ def caption(dt: datetime, now: datetime) -> str:
     return f"{date}, {time_text(dt)}"
 
 
+def short_caption(dt: datetime, now: datetime) -> str:
+    """A compact time for lists: 'Today, 9:00 AM', 'Sun 29' (daily snapshots
+    at midnight), 'Sun 29, 3:00 PM', or with the year when it differs."""
+    if day_delta(dt, now) <= 1:
+        return caption(dt, now)
+    day = item_label(dt, now)
+    if dt.year != now.year:
+        day += f" {dt.year}"
+    if dt.hour == 0 and dt.minute == 0:
+        return day
+    return f"{day}, {time_text(dt)}"
+
+
 def relative(dt: datetime, now: datetime) -> str:
     seconds = (now - dt).total_seconds()
     if seconds < 90:

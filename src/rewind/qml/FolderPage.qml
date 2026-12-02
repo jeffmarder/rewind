@@ -224,17 +224,18 @@ FocusScope {
             Menu {
                 id: itemMenu
                 MenuItem {
+                    visible: !tile.modelData.isDir
+                    height: visible ? implicitHeight : 0
+                    text: qsTr("Show All Versions")
+                    icon.name: "view-history"
+                    onTriggered: app.openVersions(tile.modelData.name)
+                }
+                MenuItem {
                     text: tile.modelData.isDir ? qsTr("Open Folder")
                           : page.isNow ? qsTr("Open") : qsTr("Open This Version")
                     icon.name: tile.modelData.isDir ? "folder-open" : "document-open"
-                    onTriggered: app.openEntry(tile.modelData.name)
-                }
-                MenuItem {
-                    visible: !tile.modelData.isDir
-                    height: visible ? implicitHeight : 0
-                    text: qsTr("Show All Versions…")
-                    icon.name: "view-history"
-                    onTriggered: app.fileHistory(tile.modelData.name)
+                    onTriggered: tile.modelData.isDir ? app.openEntry(tile.modelData.name)
+                                                      : app.openFile(tile.modelData.name)
                 }
                 MenuItem {
                     visible: !page.isNow && !tile.modelData.isDir
