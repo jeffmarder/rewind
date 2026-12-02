@@ -27,6 +27,9 @@ folder or file in Dolphin, step back through time, and restore what you lost.
 - **Step back through any folder.** Each snapshot is a card in a deck; flip
   back and forward with the timeline or the keyboard. Files that have since
   been deleted or changed are marked, and *Only Changes* hides everything else.
+- **See a file's whole life at a glance.** Select anything and the timeline
+  lights up: where it existed, when it was created, each change, and when it
+  was deleted. Click a lit moment to go there.
 - **See exactly what changed.** Compare any file with its current version:
   side-by-side text differences with word-level highlights, images side by
   side or with a swipe divider, and for every file its type, size, dates,

@@ -138,6 +138,20 @@ class HomeSource:
 
     # -- opening and comparing ----------------------------------------------
 
+    def entry(self, number: int | None, parts: list[str], name: str) -> Entry | None:
+        """One item of a folder at one time, or None if it wasn't there."""
+        try:
+            dir_fd = _open_parts(self._base_fd(number), parts)
+        except (OSError, SnapshotGone):
+            return None
+        try:
+            st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        except OSError:
+            return None
+        finally:
+            os.close(dir_fd)
+        return Entry(name, stat.S_ISDIR(st.st_mode), stat.S_ISLNK(st.st_mode), st.st_size, st.st_mtime)
+
     def live_path(self, parts: list[str], name: str) -> str:
         return os.path.join(self.home, *parts, name)
 
@@ -305,6 +319,12 @@ class SampleSource:
                 mtime = max(changes).astimezone(timezone.utc).timestamp()
                 out.append(Entry(c.name, c.is_dir, False, 0 if c.is_dir else c.size, mtime))
         return out
+
+    def entry(self, number: int | None, parts: list[str], name: str) -> Entry | None:
+        try:
+            return next((e for e in self.listdir(number, parts) if e.name == name), None)
+        except OSError:
+            return None
 
     def has_dir(self, number: int | None, parts: list[str]) -> bool:
         try:

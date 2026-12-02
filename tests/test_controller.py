@@ -121,6 +121,39 @@ class SampleControllerTests(unittest.TestCase):
         self.assertIn("no files were changed", got[0]["detail"])
         self.assertFalse(got[0]["canUndo"])
 
+    def test_selected_file_lights_up_where_it_changed(self):
+        c, _ = make(["Documents"])
+        c.selectOnly("budget.ods")      # modified 1.5 hours ago
+        life = c.lifeline
+        self.assertEqual(life["name"], "budget.ods")
+        self.assertEqual(len(life["states"]), len(c.snapshots))
+        changed = [i for i, s in enumerate(life["states"]) if s == "changed"]
+        self.assertEqual(changed, [index_of(c, TOP - timedelta(hours=1))])
+        self.assertEqual(life["summary"], "Changed once")
+
+    def test_deleted_and_created_items_show_where_they_existed(self):
+        c, _ = make(["Documents"])
+        c.timeIndex = index_of(c, TOP - timedelta(hours=2))
+        c.selectOnly("meeting-notes.md")   # deleted 1 hour 40 minutes ago
+        states = c.lifeline["states"]
+        self.assertEqual(states[index_of(c, TOP - timedelta(hours=1))], "deleted")
+        self.assertEqual(states[-1], "absent")
+        self.assertTrue(c.lifeline["summary"].endswith("deleted"))
+        c.goNow()
+        c.selectOnly("reading-list.md")    # created about 4 days ago
+        states = c.lifeline["states"]
+        self.assertEqual(states[0], "absent")
+        self.assertEqual(states.count("created"), 1)
+        self.assertIn("appeared", c.lifeline["summary"])
+
+    def test_lifeline_goes_out_with_the_selection(self):
+        c, _ = make(["Documents"])
+        c.selectOnly("Letters")
+        self.assertEqual(c.lifeline["summary"].split(" · ")[0], "Folder")
+        self.assertNotIn("changed", c.lifeline["states"])
+        c.toggle("budget.ods")             # two items: nothing to draw
+        self.assertEqual(c.lifeline, {})
+
     def test_timeline_has_now_last_and_groups(self):
         c, _ = make()
         rows = c.snapshots
@@ -180,6 +213,13 @@ class HomeSourceTests(unittest.TestCase):
         self.assertTrue(by["Old Folder"]["deletedSince"])
         self.assertTrue(by["kept.txt"]["changedSince"])
         self.assertFalse(by["kept.txt"]["deletedSince"])
+
+    def test_lifeline_reads_real_snapshots(self):
+        self.c.selectOnly("kept.txt")      # longer in snapshot 1
+        self.assertEqual(self.c.lifeline["states"], ["same", "changed"])
+        self.c.timeIndex = 0
+        self.c.selectOnly("gone.txt")
+        self.assertEqual(self.c.lifeline["states"], ["same", "deleted"])
 
     def test_deleted_folder_at_now_points_back_to_its_last_version(self):
         self.c.timeIndex = 0

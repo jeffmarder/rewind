@@ -79,6 +79,7 @@ class Controller(QObject):
     versionsChanged = Signal()
     versionChanged = Signal()                # selected or pinned version
     versionFaceReady = Signal("QVariantMap")  # one version's card contents
+    lifelineChanged = Signal()
     message = Signal("QVariantMap")          # a brief notice for the toast
     onlyChangesChanged = Signal()
 
@@ -119,10 +120,16 @@ class Controller(QObject):
         self._versions_loading = False
         self._vindex = 0
         self._pin = -1
+        # The selected item's life across the timeline, drawn on it.
+        self._lifeline: dict = {}
+        self._life_key: tuple | None = None
+        self._life_gen = 0
 
         self._busy_timer = QTimer(self, singleShot=True, interval=250)
         self._busy_timer.timeout.connect(self._show_busy)
         loader.finished.connect(self._on_result)
+        self.selectionChanged.connect(self._request_lifeline)
+        self.snapshotsChanged.connect(self._request_lifeline)
         loader.submit("snapshots", 0, source.snapshots)
         self._request_view()
 
@@ -157,6 +164,10 @@ class Controller(QObject):
             self._on_checksums(result)
         elif kind == "versions":
             self._on_versions(generation, result)
+        elif kind == "lifeline":
+            if generation == self._life_gen:
+                self._lifeline = {} if isinstance(result, Exception) else result
+                self.lifelineChanged.emit()
         elif kind.startswith("face:"):
             if generation == self._file_gen and self._file is not None:
                 self.versionFaceReady.emit(result)
@@ -444,6 +455,31 @@ class Controller(QObject):
 
     def _when(self, point: Point) -> str:
         return "Now" if point.number is None else timefmt.caption(point.time, self._now)
+
+    # ----- the selected item's lifeline -------------------------------------
+
+    def _request_lifeline(self, *, force: bool = False) -> None:
+        """When one item is selected, find where it existed and changed across
+        the timeline (one lookup per snapshot, by size and modification time)."""
+        name = self._selection[0] if len(self._selection) == 1 else None
+        key = (tuple(self._parts), name, len(self._points)) if name else None
+        if key == self._life_key and not force:
+            return
+        self._life_key = key
+        self._life_gen += 1
+        if name is None:
+            if self._lifeline:
+                self._lifeline = {}
+                self.lifelineChanged.emit()
+            return
+        points, parts, source, now = list(self._points), list(self._parts), self._source, self._now
+
+        def job():
+            return _lifeline(name, [source.entry(p.number, parts, name) for p in points],
+                             points, now)
+        self._loader.submit("lifeline", self._life_gen, job)
+
+    lifeline = Property("QVariantMap", lambda self: self._lifeline, notify=lifelineChanged)
 
     # ----- file mode: one file's versions -------------------------------------
 
@@ -733,6 +769,7 @@ class Controller(QObject):
         self.restoreFinished.emit(summary)
         self._request_view()  # badges and "exists now" have changed
         self._load_versions(select_current=True)   # file mode: the current version changed
+        self._request_lifeline(force=True)
 
     @Slot()
     def undoLastRestore(self) -> None:  # noqa: N802
@@ -753,6 +790,7 @@ class Controller(QObject):
                                               "are in the Trash."})
         self._request_view()
         self._load_versions(select_current=True)
+        self._request_lifeline(force=True)
 
     @Slot()
     def showRestoredInFileManager(self) -> None:  # noqa: N802
@@ -913,6 +951,48 @@ def _format_compare(name: str, when: str, raw: dict, now: datetime, source, numb
             "oldExists": old["exists"], "currentExists": cur["exists"],
             "isFile": old["kind"] == "File", "rows": rows, "diff": diff,
             "needsChecksums": "not calculated" in (old["sha"], cur["sha"])}
+
+
+def _lifeline(name: str, entries: list, points: list[Point], now: datetime) -> dict:
+    """Per timeline point: "absent", "same", "changed", "created" or "deleted"
+    (absent again after being present). Files count as changed when their size
+    or modification time differs; folders only appear and disappear."""
+    def key(e):
+        if e is None:
+            return None
+        return ("dir",) if e.is_dir else ("file", e.size, int(e.mtime))
+
+    keys = [key(e) for e in entries]
+    states = []
+    for i, k in enumerate(keys):
+        prev = keys[i - 1] if i else None
+        if k is None:
+            states.append("deleted" if prev is not None else "absent")
+        elif i == 0:
+            states.append("same")
+        elif prev is None:
+            states.append("created")
+        elif k != prev:
+            states.append("changed")
+        else:
+            states.append("same")
+
+    present = [i for i, k in enumerate(keys) if k is not None]
+    is_dir = bool(present) and keys[present[-1]] == ("dir",)
+    parts = []
+    if not present:
+        parts.append("Not in any snapshot")
+    elif is_dir:
+        parts.append("Folder")
+    else:
+        n = states.count("changed")
+        parts.append("Unchanged" if n == 0 else "Changed once" if n == 1 else f"Changed {n} times")
+    if present and present[0] > 0:
+        p = points[present[0]]
+        parts.append("appeared " + ("now" if p.number is None else timefmt.short_caption(p.time, now)))
+    if present and keys[-1] is None:
+        parts.append("deleted")
+    return {"name": name, "isDir": is_dir, "states": states, "summary": " · ".join(parts)}
 
 
 def _no_versions(name: str = "") -> dict:
