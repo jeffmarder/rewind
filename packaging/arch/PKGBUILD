@@ -6,7 +6,7 @@
 # already provides "rewind" and installs /usr/bin/rewind.
 pkgname=rewind-files
 _name=rewind
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc="Browse and restore earlier versions of your files from Btrfs/Snapper home snapshots"
 arch=(any)

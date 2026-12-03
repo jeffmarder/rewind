@@ -72,6 +72,11 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.1" date="2026-12-02">
+      <description>
+        <p>Starts with PySide6 builds that leave out the QtQuickControls2 module, such as Gentoo's.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-01">
       <description>
         <p>First release.</p>
