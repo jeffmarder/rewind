@@ -17,7 +17,6 @@ from PySide6.QtCore import QLibraryInfo, QSize, QTimer, QUrl
 from PySide6.QtGui import QGuiApplication, QIcon, QPixmap
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickImageProvider
-from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtWidgets import QApplication
 
 from rewind import sample
@@ -153,13 +152,14 @@ def call_window(window, function: str, arg=None) -> None:
 
 
 def _choose_style() -> None:
+    # Set through the environment rather than QQuickStyle.setStyle: some
+    # PySide6 builds (Gentoo's before 6.12) leave out QtQuickControls2. Qt
+    # reads the variable when the QML engine first loads QtQuick.Controls.
     if os.environ.get("QT_QUICK_CONTROLS_STYLE"):
         return
     qml_root = Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.QmlImportsPath))
-    if (qml_root / "org/kde/desktop").is_dir():
-        QQuickStyle.setStyle("org.kde.desktop")
-    else:
-        QQuickStyle.setStyle("Fusion")
+    kde = (qml_root / "org/kde/desktop").is_dir()
+    os.environ["QT_QUICK_CONTROLS_STYLE"] = "org.kde.desktop" if kde else "Fusion"
 
 
 APP_ID = "io.github.jeffmarder.Rewind"
